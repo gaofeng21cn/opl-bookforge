@@ -26,8 +26,13 @@ OPL Book Forge 帮作者把散落的讲稿、访谈和笔记整理成一本读�
 
 ## 开始使用
 
-在 OPL 软件中心安装 **OPL Book Forge**，打开已经登记的书籍项目，给出读者、材料和这轮希望收到的成果。第一项工作可以是审阅故事线。完整的出版交付流程仍在验证中。[工作阶段](docs/architecture.md) · [当前状态](docs/status.md)
+先安装 **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app/releases/latest)**，再在 OPL 软件中心安装 **OPL Book Forge**。打开已经登记的书籍项目，给出读者、材料和这轮希望收到的成果。第一项工作可以是审阅故事线。完整的出版交付流程仍在验证中。[工作阶段](docs/architecture.md) · [当前状态](docs/status.md)
 
-## 验证
+<details>
+<summary>维护者说明：本地验证</summary>
 
-维护者可用 `scripts/verify.sh` 执行本地检查，使用 `scripts/verify.sh full` 加入 Framework 结构回读。[文档导览](docs/README.md) · [证据包](docs/evidence/README.md)
+维护者可用 `scripts/verify.sh` 执行本地检查，使用 `scripts/verify.sh full` 加入 Framework 结构回读。
+
+</details>
+
+[文档导览](docs/README.md) · [证据包](docs/evidence/README.md)

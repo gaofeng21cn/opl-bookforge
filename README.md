@@ -26,8 +26,13 @@ When you return to revise the manuscript, start from what is already there and d
 
 ## Get started
 
-Install **OPL Book Forge** from the OPL Software Center. Open a registered book project and share the intended readers, source material, and result you want this time. Reviewing a storyline is one way to start. Validation of the full publication workflow is ongoing. [Workflow stages](docs/architecture.md) · [Current status](docs/status.md)
+Install **[One Person Lab App](https://github.com/gaofeng21cn/one-person-lab-app/releases/latest)** first, then install **OPL Book Forge** from the OPL Software Center. Open a registered book project and share the intended readers, source material, and result you want this time. Reviewing a storyline is one way to start. Validation of the full publication workflow is ongoing. [Workflow stages](docs/architecture.md) · [Current status](docs/status.md)
 
-## Verification
+<details>
+<summary>For Maintainers: Local Verification</summary>
 
-Maintainers can run `scripts/verify.sh` for local checks and `scripts/verify.sh full` to include Framework verification. [Documentation](docs/README.md) · [Evidence](docs/evidence/README.md)
+Maintainers can run `scripts/verify.sh` for local checks and `scripts/verify.sh full` to include Framework verification.
+
+</details>
+
+[Documentation](docs/README.md) · [Evidence](docs/evidence/README.md)
