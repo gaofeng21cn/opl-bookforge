@@ -9,12 +9,4 @@
 - 默认验证运行 `scripts/verify.sh`；书稿或出版交付还须验证最终 artifact bytes 和 owner gate。
 - 模块拆分以职责内聚和调用清晰为准，在日常开发与 PR 阶段维护，不靠机械行数阈值或周期拆文件脚本：既避免把不相关职责堆成巨石文件，也禁止制造嵌套 `*_parts/*_parts`、过薄胶水切片或大段回调参数转运；重构优先消除重复与化简调用链，来源不明或储备能力默认保留（无静态调用者只作调查信号）。
 
-<!-- CODEGRAPH_START -->
-## CodeGraph
-
-- 本仓库使用本地 `.codegraph/` 索引；该目录不得纳入 Git。
-- 定义、调用、影响范围和代码路径等结构检索优先使用 CodeGraph；字面文本检索使用 `rg`。
-- 索引缺失或过期时运行 `codegraph init .` 或 `codegraph sync .`。
-<!-- CODEGRAPH_END -->
-
 - 软件包发布统一使用 OPL OCI 流程和标准安装入口，不创建或保留独立 GitHub Release 页面及附件。共享规则由 Framework 的 docs/delivery/artifact-package-lifecycle-boundary.md 持有。
