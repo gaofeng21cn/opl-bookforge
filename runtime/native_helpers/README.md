@@ -64,11 +64,11 @@ Dependency route:
 
 Artifact roles:
 
-- `review_pdf`: cumulative owner/editor reading checkpoint. A generated review PDF can pass its helper gate when the PDF compiles; rendered pages are strongly preferred for visual review, but it remains review-only.
-- `publication_proof`: publication-layout candidate. It requires a publication design profile JSON, rendered page refs, and rendered-page inspection JSON in addition to PDF compilation.
-- `final_export`: owner-gated export. It requires publication-proof evidence plus an owner/export acceptance receipt.
+- `review_pdf` is a cumulative owner/editor reading checkpoint. Page rendering is optional.
+- `publication_proof` and `final_export` require a readable PDF, nonblank rendered pages, and an embedded-font check. Design and inspection JSON can accompany the technical evidence.
+- `--owner-acceptance-receipt` records an optional reference. Publication approval remains an owner decision.
 
-The helper records `artifact_gate.status` and quality-debt details separately from PDF compile status. A readable PDF returns `generated_with_quality_debt` when proof or final-export evidence is missing; that debt blocks publication/final-export/readiness claims but does not block stage transition.
+The helper records `artifact_gate.status` and quality-debt details separately from PDF compile status. A generated PDF with a failed technical check returns `generated_with_quality_debt`. The stage can advance while publication, final-export, and readiness claims remain blocked.
 
 Publication-proof quality:
 

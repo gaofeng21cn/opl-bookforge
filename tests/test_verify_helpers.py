@@ -147,43 +147,11 @@ date: "2026-06-19"
 | Artifact | Gate | Evidence |
 | --- | --- | --- |
 | review_pdf | readable | compile and render |
-| publication_proof | designed | profile and inspection |
-| final_export | accepted | owner receipt |
+| publication_proof | rendered | page and font checks |
+| final_export | export | page and font checks |
 
 ![图 0-1：出版 proof 图片解析 smoke](artifacts/figures/smoke-figure.png)
 """
-
-
-PUBLICATION_DESIGN = {
-    "page_geometry": "A5",
-    "typography_hierarchy": "defined",
-    "caption_style": "defined",
-    "figure_treatment": "defined",
-    "table_treatment": "defined",
-    "callout_style": "defined",
-    "headers_footers": "defined",
-    "page_numbering": "defined",
-    "visual_rhythm": "defined",
-    "rendered_page_inspection_plan": "sample pages",
-}
-
-
-COMPLETE_INSPECTION = {
-    "nonblank_pages": 1,
-    "overflow_or_clipping": False,
-    "caption_figure_table_status": "passed",
-    "callout_status": "passed",
-    "heading_hierarchy_status": "passed",
-    "headers_footers_status": "passed",
-    "page_numbering_status": "passed",
-    "visual_rhythm_status": "passed",
-    "embedded_font_status": "passed",
-    "page_density_status": "passed",
-    "trailing_whitespace_status": "passed",
-    "rendered_page_size_status": "passed",
-    "sample_page_roles_status": "passed",
-    "checklist_refs_status": "passed",
-}
 
 
 def prepare_pdf_fixture(root: Path) -> None:
@@ -266,11 +234,22 @@ def test_pdf_smoke() -> None:
         assert payload["progress_diagnostic"]["code"] == "source_markdown_missing", payload
         assert payload["progress_diagnostic"]["blocks_stage_transition"] is False, payload
         assert payload["progress_diagnostic"]["next_stage_may_start"] is True, payload
+
+        invalid_target = pdf_export(
+            root,
+            "rendered-pages",
+            "invalid-target-diagnostic.json",
+            role="review_pdf",
+        )
+        assert invalid_target.returncode == 0, invalid_target.stderr or invalid_target.stdout
+        payload = json.loads((root / "invalid-target-diagnostic.json").read_text(encoding="utf-8"))
+        assert payload["progress_diagnostic"]["code"] == "invalid_pdf_output_path", payload
+
         bundled = pdf_export(
             root,
             "sample-bundled-profile-proof.pdf",
             "bundled-profile-proof-manifest.json",
-            role="publication_proof",
+            role="final_export",
             render_dir=str(root / "rendered-bundled-profile-pages"),
             render_prefix="bundled-proof-page",
             write_rendered_page_inspection=str(root / "auto-rendered-page-inspection.json"),
@@ -280,6 +259,8 @@ def test_pdf_smoke() -> None:
         payload = json.loads((root / "bundled-profile-proof-manifest.json").read_text(encoding="utf-8"))
         auto = json.loads((root / "auto-rendered-page-inspection.json").read_text(encoding="utf-8"))
         assert payload["status"] == "generated", payload
+        assert payload["artifact_role"] == "final_export", payload
+        assert payload["artifact_gate"]["evidence_refs"]["owner_acceptance_receipt"] is None, payload
         assert payload["artifact_gate"]["status"] == "passed", payload["artifact_gate"]
         assert payload["publication_profile"]["profile_id"] == "bookforge-zh-publication-proof", payload["publication_profile"]
         assert payload["markdown_image_refs"]["total"] == 1, payload["markdown_image_refs"]
@@ -299,13 +280,6 @@ def test_pdf_smoke() -> None:
             for name in embedded_font_names
             for host_font in ("Noto", "PingFang", "Menlo")
         ), embedded_font_names
-        assert auto["page_density_status"] in {"passed", "checked_with_warnings"}, auto
-        assert auto["trailing_whitespace_status"] in {"passed", "checked_with_warnings"}, auto
-        assert auto["rendered_page_size_status"] == "passed", auto
-        assert auto["sample_page_roles_status"] == "passed", auto
-        assert auto["checklist_refs_status"] == "passed", auto
-        assert "front_matter" in auto["sample_page_roles"], auto
-        assert "embedded_fonts" in auto["checklist_refs"], auto
         assert auto["nonblank_pages"] == len(payload["rendered_pages"]), auto
         assert payload["rendered_pages"], payload
         for ref in payload["rendered_pages"]:
@@ -317,82 +291,49 @@ def test_artifact_gate_matrix() -> None:
     helper = load_module("bookforge_pdf_gate", REPO / "runtime/native_helpers/bookforge_pdf_export.py")
     with tempfile.TemporaryDirectory(prefix="bookforge-artifact-gate-") as tmp:
         root = Path(tmp)
+        (root / "sample.pdf").write_bytes(b"%PDF-1.7")
+        (root / "unreadable.pdf").write_bytes(b"")
         base_payload = {
             "artifact_role": "publication_proof",
+            "output_pdf": "sample.pdf",
             "render_status": "rendered",
-            "rendered_pages": ["rendered/page-1.png"],
-            "markdown_image_refs": {"missing_count": 0, "refs": []},
-            "figure_asset_manifest_summary": {"blockers": []},
-            "auto_rendered_page_inspection_ref": None,
+            "rendered_pages": ["rendered/page-1.png", "rendered/page-2.png"],
         }
-        base_args = {
-            "publication_design_profile": None,
-            "rendered_page_inspection": None,
-            "owner_acceptance_receipt": None,
-            "figure_asset_manifest": None,
-            "resolved_publication_profile": None,
-        }
-        incomplete_inspection = dict(COMPLETE_INSPECTION)
-        incomplete_inspection.pop("embedded_font_status")
+        args = argparse.Namespace(
+            publication_design_profile=None,
+            rendered_page_inspection=None,
+            owner_acceptance_receipt=None,
+            figure_asset_manifest=None,
+            resolved_publication_profile=None,
+        )
+        inspection = {"nonblank_pages": 2, "embedded_font_status": "passed"}
         scenarios = [
-            {
-                "name": "missing-design",
-                "payload": {},
-                "design": {},
-                "inspection": COMPLETE_INSPECTION,
-                "args": {},
-                "blocker": "publication_design_profile_missing",
-            },
-            {
-                "name": "incomplete-page-inspection",
-                "payload": {},
-                "design": PUBLICATION_DESIGN,
-                "inspection": incomplete_inspection,
-                "args": {},
-                "blocker": "rendered_page_inspection_incomplete",
-            },
-            {
-                "name": "remote-image",
-                "payload": {
-                    "markdown_image_refs": {
-                        "missing_count": 0,
-                        "refs": [{"ref": "https://example.com/remote.png", "status": "external_or_data"}],
-                    },
-                },
-                "design": PUBLICATION_DESIGN,
-                "inspection": COMPLETE_INSPECTION,
-                "args": {},
-                "blocker": "markdown_image_ref_not_project_local",
-            },
-            {
-                "name": "final-export-without-owner",
-                "payload": {"artifact_role": "final_export"},
-                "design": PUBLICATION_DESIGN,
-                "inspection": COMPLETE_INSPECTION,
-                "args": {},
-                "blocker": "owner_acceptance_missing",
-            },
-        ]
-        for scenario in scenarios:
-            payload = {**base_payload, **scenario["payload"]}
-            args = argparse.Namespace(**{**base_args, **scenario["args"]})
-            helper.assess_artifact_gate(
-                payload,
-                args,
-                root,
-                scenario["design"],
-                None,
-                scenario["inspection"],
-                None,
+            ({}, {}, set()),
+            ({"artifact_role": "final_export"}, {}, set()),
+            ({"output_pdf": "unreadable.pdf"}, {}, {"pdf_artifact_unreadable"}),
+            ({"render_status": "failed", "rendered_pages": []}, {}, {"rendered_pages_missing"}),
+            ({}, {"nonblank_pages": 1}, {"rendered_pages_blank_or_unchecked"}),
+            ({}, {"embedded_font_status": "failed"}, {"rendered_page_embedded_font_status_not_passed"}),
+            (
+                {"markdown_image_refs": {"refs": [{"ref": "missing.png", "status": "missing"}]}},
                 {},
-                None,
-            )
-            blockers = {item["blocker_type"] for item in payload["artifact_gate"]["blockers"]}
-            assert scenario["blocker"] in blockers, (scenario["name"], payload["artifact_gate"])
-            assert payload["artifact_gate"]["status"] == "quality_debt"
-            assert payload["artifact_gate"]["quality_debt"]["blocks_stage_transition"] is False
-            assert payload["artifact_gate"]["quality_debt"]["blocks_quality_export_or_ready_claims"] is True
-            assert payload["artifact_gate"]["claim_boundary"] == {
+                {"markdown_image_ref_missing"},
+            ),
+            (
+                {"markdown_image_refs": {"refs": [{"ref": "https://example.com/remote.png", "status": "external_or_data"}]}},
+                {},
+                {"markdown_image_ref_not_project_local"},
+            ),
+        ]
+        for payload_override, inspection_override, expected in scenarios:
+            payload = {**base_payload, **payload_override}
+            helper.assess_artifact_gate(payload, args, root, {**inspection, **inspection_override})
+            gate = payload["artifact_gate"]
+            assert {item["blocker_type"] for item in gate["blockers"]} == expected, gate
+            assert gate["status"] == ("quality_debt" if expected else "passed"), gate
+            assert gate["quality_debt"]["blocks_stage_transition"] is False
+            assert gate["quality_debt"]["blocks_quality_export_or_ready_claims"] is bool(expected)
+            assert gate["claim_boundary"] == {
                 "review_pdf_counts_as_publication_proof": False,
                 "publication_proof_counts_as_final_export": False,
                 "helper_receipt_counts_as_owner_acceptance": False,

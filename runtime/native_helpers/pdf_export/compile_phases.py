@@ -34,12 +34,7 @@ class PdfCompilePreparation:
     profile_variables: list[str]
     include_headers: list[Path]
     resource_paths: list[Path]
-    publication_design: dict[str, Any]
-    design_error: str | None
     rendered_inspection: dict[str, Any]
-    inspection_error: str | None
-    owner_acceptance: dict[str, Any]
-    owner_error: str | None
     payload: dict[str, Any]
     diagnostic: tuple[str, str] | None = None
 
@@ -148,19 +143,15 @@ def prepare_pdf_compile(
     args.figure_asset_manifest = figure_asset_manifest
     args.resolved_publication_profile = publication_profile_path
 
-    publication_design, design_error = read_json_object(publication_design_profile)
+    publication_design, _ = read_json_object(publication_design_profile)
     if not publication_design:
         publication_design = as_mapping(publication_profile.get("publication_design_profile"))
-    if profile_error:
-        design_error = design_error or profile_error
-    rendered_inspection, inspection_error = read_json_object(rendered_page_inspection)
-    owner_acceptance, owner_error = read_json_object(owner_acceptance_receipt)
+    rendered_inspection, _ = read_json_object(rendered_page_inspection)
+    owner_acceptance, _ = read_json_object(owner_acceptance_receipt)
     if figure_asset_manifest:
         figure_manifest, figure_error = read_json_object(figure_asset_manifest)
         payload["figure_asset_manifest_status"] = "loaded" if not figure_error else "unreadable"
         payload["figure_asset_manifest_error"] = figure_error
-        if figure_error:
-            design_error = design_error or figure_error
     else:
         figure_manifest = {}
     figure_summary = figure_manifest_readiness(figure_manifest, root) if figure_manifest else {
@@ -205,12 +196,7 @@ def prepare_pdf_compile(
         profile_variables=profile_variables,
         include_headers=include_headers,
         resource_paths=resource_paths,
-        publication_design=publication_design,
-        design_error=design_error,
-        rendered_inspection=rendered_inspection,
-        inspection_error=inspection_error,
-        owner_acceptance=owner_acceptance,
-        owner_error=owner_error,
+        rendered_inspection={},
         payload=payload,
         diagnostic=diagnostic,
     )
@@ -273,16 +259,16 @@ def render_and_inspect(
     payload["render_error"] = render_error
     payload["rendered_pages"] = rendered_pages
     payload["pdf_page_count"] = len(rendered_pages)
-    if render_status == "rendered" and rendered_pages and not prepared.rendered_inspection:
-        rendered_inspection = auto_rendered_page_inspection(
+    if render_status == "rendered" and rendered_pages:
+        prepared.rendered_inspection = auto_rendered_page_inspection(
             rendered_pages,
             prepared.root,
             payload,
             prepared.output_pdf,
             prepared.publication_profile,
         )
-        prepared.rendered_inspection = rendered_inspection
-        payload["rendered_page_inspection"] = rendered_inspection
+        if not payload["rendered_page_inspection"] or args.write_rendered_page_inspection:
+            payload["rendered_page_inspection"] = prepared.rendered_inspection
         if args.write_rendered_page_inspection:
             return args.write_rendered_page_inspection
     return None
@@ -308,7 +294,7 @@ def render_pdf_pages(
         )
     except FileNotFoundError:
         return "skipped_missing_pdftoppm", "pdftoppm not found", []
-    except RuntimeError as exc:
+    except (OSError, RuntimeError) as exc:
         return "failed", str(exc)[-2000:], []
 
     rendered_pages = [rel(path, root) for path in rendered]
@@ -320,12 +306,7 @@ def finalize_gate(prepared: PdfCompilePreparation) -> None:
         prepared.payload,
         prepared.args,
         prepared.root,
-        prepared.publication_design,
-        prepared.design_error,
         prepared.rendered_inspection,
-        prepared.inspection_error,
-        prepared.owner_acceptance,
-        prepared.owner_error,
     )
     if prepared.payload["artifact_gate"]["status"] == "quality_debt":
         prepared.payload["status"] = "generated_with_quality_debt"
