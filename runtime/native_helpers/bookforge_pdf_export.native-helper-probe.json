@@ -19,7 +19,7 @@
         "slot_id": "pandoc_ast_process",
         "source_ref": "pdf_export/compile_phases.py",
         "symbol": "image_refs_from_pandoc_ast",
-        "source_digest": "sha256:bbc2df75e388820b02392a1bed557c57600bfc76ad14467dfc2b3ee86b1ebd4e",
+        "source_digest": "sha256:27a9ae4062d483afdfb026ac9a61208c477566bb1134097942327f48a1ef9eb4",
         "effect_kind": "process_spawn",
         "target_policy": "declared_command_set",
         "allowed_targets": [
@@ -30,7 +30,7 @@
         "slot_id": "pdf_compile_process",
         "source_ref": "bookforge_pdf_export.py",
         "symbol": "compile_pdf",
-        "source_digest": "sha256:c7b9051e141b989d822e98b9a01a2fdd647fdf890713c9f342b4afe91cd5954a",
+        "source_digest": "sha256:bc247d5b002a46ac0d6ef32c561dbca334b043206fea5b8f40c6713e623c22e6",
         "effect_kind": "process_spawn",
         "target_policy": "declared_command_set",
         "allowed_targets": [
@@ -41,7 +41,7 @@
         "slot_id": "pdf_page_render_process",
         "source_ref": "pdf_export/compile_phases.py",
         "symbol": "render_pdf_pages",
-        "source_digest": "sha256:bbc2df75e388820b02392a1bed557c57600bfc76ad14467dfc2b3ee86b1ebd4e",
+        "source_digest": "sha256:27a9ae4062d483afdfb026ac9a61208c477566bb1134097942327f48a1ef9eb4",
         "effect_kind": "process_spawn",
         "target_policy": "declared_command_set",
         "allowed_targets": [
@@ -52,7 +52,7 @@
         "slot_id": "pdf_compile_artifact_write",
         "source_ref": "bookforge_pdf_export.py",
         "symbol": "compile_pdf",
-        "source_digest": "sha256:c7b9051e141b989d822e98b9a01a2fdd647fdf890713c9f342b4afe91cd5954a",
+        "source_digest": "sha256:bc247d5b002a46ac0d6ef32c561dbca334b043206fea5b8f40c6713e623c22e6",
         "effect_kind": "filesystem_write",
         "target_policy": "declared_artifact_write_slot",
         "allowed_targets": []
@@ -61,7 +61,7 @@
         "slot_id": "pdf_page_render_artifact_write",
         "source_ref": "pdf_export/compile_phases.py",
         "symbol": "render_pdf_pages",
-        "source_digest": "sha256:bbc2df75e388820b02392a1bed557c57600bfc76ad14467dfc2b3ee86b1ebd4e",
+        "source_digest": "sha256:27a9ae4062d483afdfb026ac9a61208c477566bb1134097942327f48a1ef9eb4",
         "effect_kind": "filesystem_write",
         "target_policy": "declared_artifact_write_slot",
         "allowed_targets": []

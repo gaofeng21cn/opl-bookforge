@@ -34,8 +34,8 @@ def read_json_object(path: Path | None) -> tuple[dict[str, Any], str | None]:
         return {}, f"JSON evidence file not found: {path}"
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return {}, f"invalid JSON evidence file {path}: {exc}"
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return {}, f"unreadable JSON evidence file {path}: {exc}"
     if not isinstance(parsed, dict):
         return {}, f"JSON evidence root must be an object: {path}"
     return parsed, None

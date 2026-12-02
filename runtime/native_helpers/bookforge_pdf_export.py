@@ -305,7 +305,14 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
         code, error = backend.diagnostic
         return materialize_progress_diagnostic(payload, code=code, error=error)
 
-    prepared.output_pdf.parent.mkdir(parents=True, exist_ok=True)
+    output_pdf = prepared.output_pdf
+    try:
+        if output_pdf == prepared.source_md or (output_pdf.exists() and not output_pdf.is_file()):
+            raise OSError(f"invalid PDF destination: {output_pdf}")
+        output_pdf.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        return materialize_progress_diagnostic(payload, code="invalid_pdf_output_path", error=str(error))
+
     result = subprocess.run(backend.command, cwd=prepared.root, text=True, capture_output=True, check=False)
     if result.returncode != 0:
         if prepared.output_pdf.exists():
@@ -323,6 +330,12 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
         prepared,
         auto_rendered_page_inspection=auto_rendered_page_inspection,
     )
+    if payload["render_status"] == "not_requested" and output_pdf.is_file():
+        fonts = inspect_pdf_fonts(output_pdf, prepared.root)
+        prepared.rendered_inspection = {
+            "embedded_font_status": fonts["status"],
+            "embedded_font_inspection": fonts,
+        }
     if inspection_path:
         write_json_object_atomic(inspection_path, payload["rendered_page_inspection"])
         payload["auto_rendered_page_inspection_ref"] = rel(inspection_path, prepared.root)
@@ -372,10 +385,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=[],
         help="Pandoc resource path for relative figures/assets. Repeatable; defaults to source Markdown directory plus root.",
     )
-    parser.add_argument("--publication-design-profile", type=Path, help="JSON publication design profile for publication proof or final export gates.")
-    parser.add_argument("--rendered-page-inspection", type=Path, help="JSON rendered-page inspection report for publication proof or final export gates.")
+    parser.add_argument("--publication-design-profile", type=Path, help="Optional JSON publication design evidence and asset refs.")
+    parser.add_argument("--rendered-page-inspection", type=Path, help="Optional JSON rendered-page inspection evidence.")
     parser.add_argument("--write-rendered-page-inspection", type=Path, help="Optional path for a helper-generated rendered-page baseline inspection JSON.")
-    parser.add_argument("--owner-acceptance-receipt", type=Path, help="JSON owner/export acceptance receipt required for final export.")
+    parser.add_argument("--owner-acceptance-receipt", type=Path, help="Optional JSON owner/export acceptance evidence.")
     parser.add_argument("--figure-asset-manifest", type=Path, help="Optional figure asset manifest used as publication-proof evidence.")
     parser.add_argument(
         "-V",
