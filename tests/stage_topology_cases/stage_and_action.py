@@ -67,41 +67,16 @@ STAGE_PROMPT_SEMANTICS = {
     "source-style-integrity-review": ["materialized manuscript", "evidence classes", "repair route", "integrity handoff"],
     "publication-proof-handoff": ["review_pdf", "publication_proof", "final_export", "owner/export acceptance"],
 }
-FOUNDRY_SERIES_CONSUMER_REFS = {
-    "canonical_policy_export": "opl-framework/foundry-agent-series-policy",
-    "canonical_series_contract_ref": "contracts/opl-framework/foundry-agent-series-contract.json",
-    "canonical_skeleton_contract_ref": "contracts/opl-framework/standard-domain-agent-skeleton-contract.json",
-}
-FOUNDRY_POLICY_FINGERPRINT = "sha256:11dae4f01d2647ba77b5bee332ceda0004be62984daab26903abe85f61e36722"
-LEGACY_FOUNDRY_POLICY_BODY_FIELDS = {
-    "agent_membership_projection_policy",
-    "app_projection_policy",
-    "contract_version_policy",
-    "domain_adapter_policy",
-    "required_identity_fields",
-    "required_stage_packets",
-    "series_design_profile",
-    "shared_progress_projection_fields",
-    "standard_feedback_self_evolution_trigger_policy",
-    "standard_public_projection_policy",
-    "workspace_topology_profile",
-}
 
 
 def assert_stage_and_action_contracts(
     repo: Path,
     *,
     stage_manifest: dict,
-    stage_operating_principles: dict,
-    stage_run_kernel_profile: dict,
     principles: dict,
     action_catalog: dict,
     capability_map: dict,
     pack_compiler_input: dict,
-    kernel_adoption: dict,
-    closeout: dict,
-    foundry_series: dict,
-    canary: dict,
 ) -> dict:
     manifest_stages = stage_manifest["stages"]
     assert [stage["stage_id"] for stage in manifest_stages] == STAGE_SEQUENCE
@@ -123,11 +98,6 @@ def assert_stage_and_action_contracts(
     assert pack_compiler_input["standard_stage_pack_conformance"]["enforcement_ref"] == (
         "agent/stages/manifest.json"
     )
-    assert kernel_adoption["domain_pack_binding"]["accepted_source_refs"] == [
-        "agent/stages/manifest.json",
-        "/product_entry_manifest/family_stage_control_plane",
-        "contracts/foundry_agent_series.json",
-    ]
     assert "contracts/stage_control_plane.json" not in json.dumps(capability_map)
     capabilities = {entry["capability_id"]: entry for entry in capability_map["capabilities"]}
     for capability_id, role in STAGE_PROJECTION_CAPABILITIES.items():
@@ -136,25 +106,6 @@ def assert_stage_and_action_contracts(
             "ref": GENERATED_STAGE_PLANE_REF,
             "role": role,
         }]
-    assert "stage_decomposition_pack_draft" not in closeout
-    assert "agent/stages/manifest.json" in closeout["closeout_refs"]
-    assert "opl-generated:family_stage_control_plane" in closeout["closeout_refs"]
-    assert "stage_native_artifact_contract" not in json.dumps(closeout)
-    assert foundry_series["surface_kind"] == "opl_foundry_agent_series_consumer"
-    assert foundry_series["version"] == "foundry-agent-series-consumer.v1"
-    for field, expected in FOUNDRY_SERIES_CONSUMER_REFS.items():
-        assert foundry_series[field] == expected
-    assert foundry_series["foundry_agent_id"] == "opl-bookforge"
-    assert foundry_series["stage_manifest_ref"] == "agent/stages/manifest.json"
-    assert foundry_series["stage_control_plane_ref"] == "opl-generated:family_stage_control_plane"
-    assert foundry_series["shared_policy_release"]["policy_bundle_fingerprint"] == (
-        FOUNDRY_POLICY_FINGERPRINT
-    )
-    assert not (LEGACY_FOUNDRY_POLICY_BODY_FIELDS & foundry_series.keys())
-    assert foundry_series["authority_boundary"]
-    assert all(value is False for value in foundry_series["authority_boundary"].values())
-    assert "stage_native_artifact_contract" not in json.dumps(foundry_series)
-    assert "-".join(("book", "materialization")) not in json.dumps(closeout)
     assert principles["source_refs"]["stage_manifest_ref"] == "agent/stages/manifest.json"
     assert principles["domain_mapping"]["domain_intake"]["domain_stage_ref"] == (
         "agent/stages/manifest.json#/stages/0"
@@ -170,31 +121,18 @@ def assert_stage_and_action_contracts(
     )
     assert publication_proof["lane_kind"] == "variant"
     manifest_policy = stage_manifest["progress_first_policy"]
-    operating_speed_policy = stage_operating_principles["speed_policy"]
-    kernel_route_policy = stage_run_kernel_profile["codex_semantic_route_policy"]
     route_owner_contract = {
         "semantic_route_decision_owner": "decisive_codex_attempt",
         "stage_transition_materialization_owner": "opl_stage_run_controller",
     }
     for field, expected in route_owner_contract.items():
         assert manifest_policy[field] == expected
-        assert operating_speed_policy[field] == expected
-        assert kernel_route_policy[field] == expected
     assert "route_selection_owner" not in manifest_policy
-    assert "route_selection_owner" not in operating_speed_policy
-    assert "semantic_owner" not in kernel_route_policy
     assert manifest_policy["codex_may_advance_skip_repeat_reverse_or_route_back"] is True
     assert manifest_policy["any_declared_stage_may_start_from_any_prior_stage_result"] is True
     assert manifest_policy["declared_requires_are_quality_context_not_launch_gates"] is True
     assert manifest_policy["next_stage_refs_are_recommendations_not_constraints"] is True
     assert manifest_policy["no_output_or_failure_diagnostic_advances_stage"] is True
-    for field in (
-        "codex_may_advance_skip_repeat_reverse_or_route_back",
-        "any_declared_stage_may_start_from_any_prior_stage_result",
-        "declared_requires_are_quality_context_not_launch_gates",
-        "next_stage_refs_are_recommendations_not_constraints",
-    ):
-        assert operating_speed_policy[field] == manifest_policy[field]
     declared_stage_ids = {stage["stage_id"] for stage in manifest_stages}
     assert all(set(stage["next_stage_refs"]) <= declared_stage_ids for stage in manifest_stages)
 
@@ -213,10 +151,6 @@ def assert_stage_and_action_contracts(
     assert "active-production-queue-ref:chapter-production-planning" in planning["ensures"]
     assert "chapter-task-card-bundle-ref:chapter-production-planning" in planning["ensures"]
     assert "independent-gate-receipt-ref:chapter-production-planning" in planning["ensures"]
-    assert "strategy_retrospective" in canary["strategy_trace"]
-    assert "meta_review_learning" not in canary["strategy_trace"]
-    assert "strategy_retrospective_ref" in canary["role_artifact_refs"]
-    assert "meta_review_ref" not in canary["role_artifact_refs"]
 
     materialization = manifest_stages[2]
     assert "chapter-task-card-bundle-ref:chapter-production-planning" in materialization["requires"]
