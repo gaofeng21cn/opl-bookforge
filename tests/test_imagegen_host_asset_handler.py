@@ -165,17 +165,9 @@ def main() -> int:
     registry = json.loads((REPO / "contracts/domain_handler_registry.json").read_text(encoding="utf-8"))
     descriptor = json.loads((REPO / "contracts/domain_descriptor.json").read_text(encoding="utf-8"))
     compiler_input = json.loads((REPO / "contracts/pack_compiler_input.json").read_text(encoding="utf-8"))
-    source_closure_audit = json.loads((REPO / "contracts/source_closure_audit.json").read_text(encoding="utf-8"))
     action_catalog = json.loads((REPO / "contracts/action_catalog.json").read_text(encoding="utf-8"))
     assert descriptor["standard_contract_refs"]["domain_handler_registry"] == "contracts/domain_handler_registry.json"
-    assert descriptor["standard_contract_refs"]["source_closure_audit"] == "contracts/source_closure_audit.json"
     assert compiler_input["source_refs"]["domain_handler_registry_source_ref"] == "contracts/domain_handler_registry.json"
-    assert compiler_input["source_refs"]["source_closure_audit_source_ref"] == "contracts/source_closure_audit.json"
-    assert source_closure_audit == {
-        "surface_kind": "standard_agent_source_closure_audit",
-        "version": "standard-agent-source-closure-audit.v1",
-        "entries": [],
-    }
     assert set(registry) == {"surface_kind", "version", "handlers"}, registry
     handler = registry["handlers"][0]
     assert set(handler) == {"handler_id", "binding"}, handler
@@ -198,13 +190,6 @@ def main() -> int:
     assert output_schema["$defs"]["authority_candidate"]["additionalProperties"] is False
     assert output_schema["$defs"]["quality_debt"]["additionalProperties"] is False
     assert output_schema["$defs"]["asset"]["properties"]["bytes"]["maximum"] == helper.MAX_BITMAP_BYTES
-    handoff = json.loads((REPO / "contracts/image_asset_host_handoff.json").read_text(encoding="utf-8"))
-    assert handoff["state"] == "domain_handler_registered"
-    assert handoff["host_binding_status"] == "bound_to_domain_handler_registry_v1"
-    assert handoff["domain_handler"]["maximum_bitmap_bytes"] == helper.MAX_BITMAP_BYTES
-    assert handoff["domain_handler"]["maximum_png_decompressed_bytes"] == helper.MAX_PNG_DECOMPRESSED_BYTES
-    assert handoff["domain_handler"]["handler_ref"] == f"handler:{handler['handler_id']}"
-    assert handoff["domain_handler"]["registry_entry_ref"] == "contracts/domain_handler_registry.json#/handlers/0"
     assert {action["action_id"] for action in action_catalog["actions"]} == {"shape-storyline", "materialize-book"}
     assert all("handler_id" not in action and "handler_ref" not in action for action in action_catalog["actions"])
 

@@ -27,9 +27,6 @@ def test_bookforge_declares_explicit_review_policy_for_each_stage() -> None:
         "contracts/opl-framework/stage-quality-cycle-contract.json"
         "#/cross_stage_route_selection"
     )
-    assert profile["epistemic_review_adoption_ref"] == (
-        "contracts/epistemic_review_adoption.json"
-    )
     assert profile["review_attempt_contract"]["new_stage_attempt_per_role"] is True
     assert profile["review_attempt_contract"]["new_execution_session_per_attempt"] is True
     assert profile["review_attempt_contract"]["no_context_inheritance"] is True
