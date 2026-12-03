@@ -3,7 +3,7 @@
   "$id": "https://opl.onepersonlab/contracts/opl-bookforge/shape-storyline.output.schema.json",
   "title": "OPL Book Forge storyline hosted stage action result",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": [
     "surface_kind",
     "schema_version",
@@ -65,7 +65,7 @@
     },
     "authority_boundary": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "domain_truth_owner",
         "quality_verdict_owner",
@@ -186,7 +186,7 @@
         },
         {
           "type": "object",
-          "additionalProperties": false,
+          "additionalProperties": true,
           "required": [
             "kind",
             "ref"
@@ -220,7 +220,7 @@
     },
     "content_addressed_typed_ref": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "kind",
         "ref",

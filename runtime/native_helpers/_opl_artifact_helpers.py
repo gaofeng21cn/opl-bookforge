@@ -32,7 +32,6 @@ def ensure_opl_client() -> None:
         candidates.append(Path(env_root))
     repo_root = Path(__file__).resolve().parents[2]
     candidates.extend([
-        repo_root.parent / ".worktrees/opl-v2/sdks/python-client/src",
         repo_root.parent / "one-person-lab/sdks/python-client/src",
     ])
     for candidate in candidates:

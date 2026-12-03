@@ -3,7 +3,7 @@
   "$id": "https://one-person-lab.local/opl-bookforge/imagegen-host-bitmap.input.schema.json",
   "title": "OPL Book Forge hosted bitmap validation request",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": [
     "surface_kind",
     "schema_version",
@@ -20,7 +20,7 @@
     },
     "host_context": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "workspace_root",
         "attempt_ref",
@@ -44,7 +44,7 @@
     },
     "bitmap": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "bitmap_ref",
         "sha256"
@@ -78,7 +78,7 @@
     },
     "figure": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "figure_id",
         "title",

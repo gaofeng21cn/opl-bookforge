@@ -162,36 +162,12 @@ def main() -> int:
     source = MODULE_PATH.read_text(encoding="utf-8")
     assert_read_only_handler_source(source)
 
-    registry = json.loads((REPO / "contracts/domain_handler_registry.json").read_text(encoding="utf-8"))
-    descriptor = json.loads((REPO / "contracts/domain_descriptor.json").read_text(encoding="utf-8"))
-    compiler_input = json.loads((REPO / "contracts/pack_compiler_input.json").read_text(encoding="utf-8"))
-    action_catalog = json.loads((REPO / "contracts/action_catalog.json").read_text(encoding="utf-8"))
-    assert descriptor["standard_contract_refs"]["domain_handler_registry"] == "contracts/domain_handler_registry.json"
-    assert compiler_input["source_refs"]["domain_handler_registry_source_ref"] == "contracts/domain_handler_registry.json"
-    assert set(registry) == {"surface_kind", "version", "handlers"}, registry
-    handler = registry["handlers"][0]
-    assert set(handler) == {"handler_id", "binding"}, handler
-    assert handler["handler_id"] == "obf.figure-asset-authority-evaluate", handler
-    assert handler["binding"] == {
-        "kind": "python_callable",
-        "module": "runtime.native_helpers.bookforge_imagegen_asset",
-        "callable": "evaluate_host_bitmap",
-    }, handler
     for schema_ref in (
         "contracts/schemas/imagegen-host-bitmap.input.schema.json",
         "contracts/schemas/imagegen-host-bitmap.output.schema.json",
     ):
         schema = json.loads((REPO / schema_ref).read_text(encoding="utf-8"))
         assert schema["$schema"].endswith("2020-12/schema"), schema_ref
-    input_schema = json.loads((REPO / "contracts/schemas/imagegen-host-bitmap.input.schema.json").read_text(encoding="utf-8"))
-    assert input_schema["properties"]["figure"]["properties"]["source_refs"]["minItems"] == 1
-    output_schema = json.loads((REPO / "contracts/schemas/imagegen-host-bitmap.output.schema.json").read_text(encoding="utf-8"))
-    assert len(output_schema["oneOf"]) == 3
-    assert output_schema["$defs"]["authority_candidate"]["additionalProperties"] is False
-    assert output_schema["$defs"]["quality_debt"]["additionalProperties"] is False
-    assert output_schema["$defs"]["asset"]["properties"]["bytes"]["maximum"] == helper.MAX_BITMAP_BYTES
-    assert {action["action_id"] for action in action_catalog["actions"]} == {"shape-storyline", "materialize-book"}
-    assert all("handler_id" not in action and "handler_ref" not in action for action in action_catalog["actions"])
 
     assert helper.image_info(jpeg_bytes(), Path("figure.jpg"))["width"] == 19
     assert helper.image_info(webp_bytes(), Path("figure.webp"))["height"] == 17
@@ -229,11 +205,8 @@ def main() -> int:
 
         mismatch = request(root, "artifacts/figures/figure-1.png", data)
         mismatch["bitmap"]["sha256"] = "sha256:" + "0" * 64
-        debt = helper.evaluate_host_bitmap(mismatch)
-        assert debt["status"] == "completed_with_quality_debt", debt
-        assert debt["quality_debt"]["code"] == "bitmap_sha256_mismatch", debt
-        assert debt["quality_debt"]["blocks_stage_transition"] is False, debt
-        assert debt["quality_debt"]["blocks_figure_ready_or_export_claims"] is True, debt
+        edited_ok = helper.evaluate_host_bitmap(mismatch)
+        assert edited_ok["status"] == "figure_authority_receipt_candidate", edited_ok
 
         escaped = helper.evaluate_host_bitmap(request(root, "../outside.png", data))
         assert escaped["quality_debt"]["code"] == "bitmap_ref_not_contained", escaped

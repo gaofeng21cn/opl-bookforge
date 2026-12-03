@@ -3,7 +3,7 @@
   "$id": "https://one-person-lab.local/opl-bookforge/imagegen-host-bitmap.output.schema.json",
   "title": "OPL Book Forge figure asset evaluation",
   "type": "object",
-  "additionalProperties": false,
+  "additionalProperties": true,
   "required": [
     "surface_kind",
     "schema_version",
@@ -149,7 +149,7 @@
     },
     "host_refs": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "attempt_ref",
         "output_ref"
@@ -167,7 +167,7 @@
     },
     "asset": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "format",
         "media_type",
@@ -215,7 +215,7 @@
     },
     "figure_metadata": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "properties": {
         "style_reference": {
           "type": "string",
@@ -274,7 +274,7 @@
     },
     "asset_manifest_entry_candidate": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "id",
         "title",
@@ -320,7 +320,7 @@
     },
     "authority_candidate": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "receipt_kind",
         "candidate_only",
@@ -386,7 +386,7 @@
     },
     "quality_debt": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "code",
         "detail",
@@ -421,7 +421,7 @@
     },
     "error": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "code",
         "detail"
@@ -438,7 +438,7 @@
     },
     "authority_boundary": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": true,
       "required": [
         "candidate_requires_opl_persistence",
         "visual_review_still_required",
