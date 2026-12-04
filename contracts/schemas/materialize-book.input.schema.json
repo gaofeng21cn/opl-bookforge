@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://opl.onepersonlab/contracts/opl-bookforge/materialize-book.input.schema.json",
+  "$id": "https://opl.onepersonlab/contracts/schemas/materialize-book.input.schema.json",
   "title": "OPL Book Forge materialization input",
   "type": "object",
   "required": [

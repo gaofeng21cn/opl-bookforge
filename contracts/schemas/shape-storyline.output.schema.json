@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://opl.onepersonlab/contracts/opl-bookforge/shape-storyline.output.schema.json",
+  "$id": "https://opl.onepersonlab/contracts/schemas/shape-storyline.output.schema.json",
   "title": "OPL Book Forge storyline hosted stage action result",
   "type": "object",
   "additionalProperties": true,

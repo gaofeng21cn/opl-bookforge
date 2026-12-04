@@ -252,6 +252,70 @@ def pandoc_xelatex_command(
     return command, None
 
 
+
+def pandoc_typst_command(
+    source_md: Path,
+    output_pdf: Path,
+    metadata_file: Path | None,
+    variables: list[str],
+    resource_paths: list[Path],
+    include_headers: list[Path],
+    *,
+    number_sections: bool,
+    include_toc: bool = True,
+) -> tuple[list[str], str | None]:
+    if not command_exists("pandoc"):
+        return [], "pandoc not found"
+    if not command_exists("typst"):
+        return [], "typst not found"
+    command = [
+        "pandoc",
+        str(source_md),
+        "-s",
+        "--pdf-engine=typst",
+        "--metadata",
+        "link-citations=true",
+        "-o",
+        str(output_pdf),
+    ]
+    if include_toc:
+        command.append("--toc")
+    if number_sections:
+        command.append("--number-sections")
+    if metadata_file:
+        command.extend(["--metadata-file", str(metadata_file)])
+    for header in include_headers:
+        if not header.exists():
+            return [], f"include header not found: {header}"
+        command.extend(["--include-in-header", str(header)])
+    if resource_paths:
+        command.append(f"--resource-path={os.pathsep.join(str(path) for path in resource_paths)}")
+    for variable in variables:
+        command.extend(["-V", variable])
+    return command, None
+
+
+def native_typst_command(
+    source_md: Path,
+    output_pdf: Path,
+    metadata_file: Path | None,
+    variables: list[str],
+    resource_paths: list[Path],
+    include_headers: list[Path],
+    *,
+    number_sections: bool,
+    include_toc: bool = True,
+) -> tuple[list[str], str | None]:
+    del metadata_file, variables, include_headers, number_sections, include_toc
+    if not command_exists("typst"):
+        return [], "typst not found"
+    command = ["typst", "compile"]
+    if resource_paths:
+        command.extend(["--root", str(resource_paths[0])])
+    command.extend([str(source_md), str(output_pdf)])
+    return command, None
+
+
 def materialize_progress_diagnostic(payload: dict[str, Any], *, code: str, error: str) -> dict[str, Any]:
     payload["status"] = "completed_with_quality_debt"
     payload["error"] = error
@@ -291,7 +355,12 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
         code, error = prepared.diagnostic
         return materialize_progress_diagnostic(payload, code=code, error=error)
 
-    backend = compile_backend(prepared, pandoc_xelatex_command)
+    backend_fn = {
+        'pandoc-xelatex': pandoc_xelatex_command,
+        'pandoc-typst': pandoc_typst_command,
+        'typst': native_typst_command,
+    }[args.backend]
+    backend = compile_backend(prepared, backend_fn)
     payload["command"] = backend.command
     if backend.hard_stop:
         payload["status"] = "blocked_executor_unavailable"
@@ -306,6 +375,7 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
         return materialize_progress_diagnostic(payload, code=code, error=error)
 
     output_pdf = prepared.output_pdf
+    prior_bytes = output_pdf.read_bytes() if output_pdf.is_file() else None
     try:
         if output_pdf == prepared.source_md or (output_pdf.exists() and not output_pdf.is_file()):
             raise OSError(f"invalid PDF destination: {output_pdf}")
@@ -315,7 +385,10 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
 
     result = subprocess.run(backend.command, cwd=prepared.root, text=True, capture_output=True, check=False)
     if result.returncode != 0:
-        if prepared.output_pdf.exists():
+        if prior_bytes is not None:
+            output_pdf.write_bytes(prior_bytes)
+            payload["preserved_previous_pdf_on_error"] = True
+        elif prepared.output_pdf.exists():
             prepared.output_pdf.unlink()
         return materialize_progress_diagnostic(
             payload,
@@ -400,7 +473,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--backend",
         default="pandoc-xelatex",
-        choices=["pandoc-xelatex"],
+        choices=["pandoc-xelatex", "pandoc-typst", "typst"],
         help="Typesetting backend. v1 supports Pandoc with XeLaTeX.",
     )
     parser.add_argument(

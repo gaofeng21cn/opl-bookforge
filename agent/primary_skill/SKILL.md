@@ -53,10 +53,7 @@ For a new end-to-end book request, run `shape-storyline` first, obtain the owner
 
 ## References
 
-- `contracts/action_catalog.json`
 - `agent/stages/manifest.json`
-- `contracts/stage_quality_cycle_policy.json`
-- `contracts/owner_receipt_contract.json`
 - `agent/professional_skills/bookforge-story-style-architect/SKILL.md`
 - `agent/professional_skills/bookforge-chapter-author/SKILL.md`
 - `agent/professional_skills/bookforge-source-reference-reviewer/SKILL.md`
@@ -72,7 +69,7 @@ inventory; a workspace path alone cannot select a book or its private knowledge.
 Use the Framework knowledge lifecycle v2. `scope` distinguishes product,
 owner/team, topic, and project knowledge; `content_kind` independently identifies
 mechanism, policy, state, or decision. Reusable product policies are indexed by
-`contracts/durable_knowledge_catalog.json`. The user's writing preferences and
+`agent/stages/manifest.json`. The user's writing preferences and
 long-lived topic knowledge remain in their chosen knowledge source, including an
 existing Obsidian vault. Book-specific sources may remain in the book directory.
 Without a separate personal library, ordinary workspace Markdown is the source.
