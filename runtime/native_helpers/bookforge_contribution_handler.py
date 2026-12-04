@@ -17,29 +17,22 @@ from _opl_artifact_helpers import ensure_opl_client  # noqa: E402
 from bookforge_app_review import artifact_projection, object_file, read_review, select_book  # noqa: E402
 
 
-def _fallback_read_stdin_json() -> dict[str, Any]:
-    raw = sys.stdin.read().strip()
-    if not raw:
-        return {}
-    parsed = json.loads(raw)
-    if not isinstance(parsed, dict):
-        raise ValueError("Expected JSON object on stdin")
-    return parsed
-
-
-def _fallback_write_json_stdout(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
-
-
+ensure_opl_client()
 try:
-    ensure_opl_client()
-    from opl_client import read_stdin_json, write_json_stdout  # noqa: E402
+    from opl_client import REQUEST_SCHEMA_VERSION, read_stdin_json, write_json_stdout  # noqa: E402
 except ModuleNotFoundError:
-    read_stdin_json = _fallback_read_stdin_json
-    write_json_stdout = _fallback_write_json_stdout
+    REQUEST_SCHEMA_VERSION = "opl-package-app-contribution-request.v1"
 
-REQUEST_SCHEMA_VERSION = "opl-package-app-contribution-request.v1"
+    def read_stdin_json() -> dict[str, Any]:
+        raw = sys.stdin.read().strip()
+        parsed = json.loads(raw) if raw else {}
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected JSON object on stdin")
+        return parsed
+
+    def write_json_stdout(payload: dict[str, Any]) -> None:
+        sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
 SUPPORTED_REFS = {
     "obf.workspace.v1#status",
     "obf.workspace.v1#artifacts",
