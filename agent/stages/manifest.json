@@ -5,6 +5,19 @@
   "owner": "opl-bookforge",
   "quality_governance_profile_ref": "contracts/publication_bundle_contract.json",
   "meta_review_policy_ref": "contracts/publication_bundle_contract.json#/meta_review_policy",
+  "execution_tracks": {
+    "express_single_chapter": [
+      "chapter-materialization",
+      "source-style-integrity-review"
+    ],
+    "full_book_forge": [
+      "storyline-architecture",
+      "chapter-production-planning",
+      "chapter-materialization",
+      "source-style-integrity-review",
+      "publication-proof-handoff"
+    ]
+  },
   "progress_first_policy": {
     "semantic_route_decision_owner": "decisive_codex_attempt",
     "stage_transition_materialization_owner": "opl_stage_run_controller",
@@ -37,6 +50,7 @@
     {
       "stage_id": "storyline-architecture",
       "stage_kind": "planning",
+      "role": "producer",
       "title": "Storyline Architecture",
       "display_names": {
         "en-US": "Storyline Architecture",
@@ -48,7 +62,8 @@
       "prompt_ref": "agent/prompts/storyline-architecture.md",
       "stage_quality_cycle_policy_ref": "contracts/publication_bundle_contract.json#/stages/storyline-architecture",
       "knowledge_refs": [
-        "agent/knowledge/book-authority-boundary.md"
+        "agent/knowledge/book-authority-boundary.md",
+        "agent/knowledge/book_prose_exemplars.md"
       ],
       "quality_gate_refs": [
         "agent/quality_gates/storyline-architecture-quality-gate.md"
@@ -118,6 +133,7 @@
     {
       "stage_id": "chapter-production-planning",
       "stage_kind": "planning",
+      "role": "producer",
       "title": "Chapter Production Planning",
       "display_names": {
         "en-US": "Chapter Production Planning",
@@ -129,7 +145,8 @@
       "prompt_ref": "agent/prompts/chapter-production-planning.md",
       "stage_quality_cycle_policy_ref": "contracts/publication_bundle_contract.json#/stages/chapter-production-planning",
       "knowledge_refs": [
-        "agent/knowledge/book-production-boundary.md"
+        "agent/knowledge/book-production-boundary.md",
+        "agent/knowledge/book_prose_exemplars.md"
       ],
       "quality_gate_refs": [
         "agent/quality_gates/chapter-production-planning-quality-gate.md"
@@ -227,6 +244,7 @@
     {
       "stage_id": "chapter-materialization",
       "stage_kind": "creation",
+      "role": "producer",
       "title": "Chapter Materialization",
       "display_names": {
         "en-US": "Chapter Materialization",
@@ -238,7 +256,8 @@
       "prompt_ref": "agent/prompts/chapter-materialization.md",
       "stage_quality_cycle_policy_ref": "contracts/publication_bundle_contract.json#/stages/chapter-materialization",
       "knowledge_refs": [
-        "agent/knowledge/book-production-boundary.md"
+        "agent/knowledge/book-production-boundary.md",
+        "agent/knowledge/book_prose_exemplars.md"
       ],
       "quality_gate_refs": [
         "agent/quality_gates/chapter-materialization-quality-gate.md"
@@ -318,6 +337,7 @@
     {
       "stage_id": "source-style-integrity-review",
       "stage_kind": "review",
+      "role": "reviewer",
       "stage_role": "cross_stage_meta_review",
       "title": "Whole-Book Meta Review And Integrity Gate",
       "display_names": {
@@ -330,7 +350,8 @@
       "prompt_ref": "agent/prompts/source-style-integrity-review.md",
       "stage_quality_cycle_policy_ref": "contracts/publication_bundle_contract.json#/stages/source-style-integrity-review",
       "knowledge_refs": [
-        "agent/knowledge/book-production-boundary.md"
+        "agent/knowledge/book-production-boundary.md",
+        "agent/knowledge/book_prose_exemplars.md"
       ],
       "quality_gate_refs": [
         "agent/quality_gates/source-style-integrity-review-quality-gate.md"
@@ -411,6 +432,7 @@
     {
       "stage_id": "publication-proof-handoff",
       "stage_kind": "packaging",
+      "role": "producer",
       "handoff_review_boundary": {
         "artifact_effect": "new_or_transformed_reviewable_bytes",
         "freezes_canonical_artifact_bytes": true,

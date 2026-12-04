@@ -54,6 +54,7 @@ For a new end-to-end book request, run `shape-storyline` first, obtain the owner
 ## References
 
 - `agent/stages/manifest.json`
+- `agent/knowledge/book_prose_exemplars.md`
 - `agent/professional_skills/bookforge-story-style-architect/SKILL.md`
 - `agent/professional_skills/bookforge-chapter-author/SKILL.md`
 - `agent/professional_skills/bookforge-source-reference-reviewer/SKILL.md`
@@ -103,3 +104,9 @@ opl workspace snapshot --workspace <workspace-id> --stage-run <stage-run-id> --j
 The snapshot captures verified workspace sources before stage execution. Knowledge
 writeback uses the Framework v2 `opl workspace writeback propose` and
 `opl workspace writeback commit` lifecycle against registered workspace sources.
+
+## Elastic Execution Tracks & Standalone Floor (v2.1)
+
+- **Express Single-Chapter Track (`express_single_chapter`)**: When asked to draft or polish an individual chapter or sample section, run `chapter-materialization` -> `source-style-integrity-review` directly with `agent/knowledge/book_prose_exemplars.md` and inline `bookforge_canon.py` verification.
+- **Full Book Forge Track (`full_book_forge`)**: Run all 5 stages from `storyline-architecture` to `publication-proof-handoff`.
+- **Elastic Toolchain**: Runs zero-dependency over plain Markdown folders; opportunistically upgrades PDF typesetting to native `typst` / `pandoc-typst` when installed while preserving prior valid PDFs on failure.
