@@ -27,15 +27,13 @@ def ensure_opl_client() -> None:
     except ModuleNotFoundError:
         pass
     candidates: list[Path] = []
-    env_root = os.environ.get("OPL_PYTHON_SDK_ROOT")
+    env_root = os.environ.get("OPL_PYTHON_SDK_ROOT", "").strip()
     if env_root:
-        candidates.append(Path(env_root))
+        candidates.extend([Path(env_root) / "src", Path(env_root)])
     repo_root = Path(__file__).resolve().parents[2]
-    candidates.extend([
-        repo_root.parent / "one-person-lab/sdks/python-client/src",
-    ])
+    candidates.append(repo_root.parent / "one-person-lab/sdks/python-client/src")
     for candidate in candidates:
-        if (candidate / "opl_client/__init__.py").is_file():
+        if (candidate / "opl_client/__init__.py").is_file() and str(candidate) not in sys.path:
             sys.path.insert(0, str(candidate))
             return
 
@@ -577,6 +575,26 @@ def prepare_macos_fontconfig(
     return target_path
 
 
+ensure_opl_client()
+try:
+    from opl_client import (
+        atomic_write_bytes as _sdk_atomic_write_bytes,
+        sha256_bytes,
+        sha256_file,
+    )
+except ModuleNotFoundError:
+    _sdk_atomic_write_bytes = None
+
+    def sha256_bytes(data: bytes) -> str:
+        """Return prefixed SHA-256 digest `sha256:<hex>` for raw bytes."""
+        return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+    def sha256_file(path: str | Path) -> str:
+        """Return lowercase hex SHA-256 digest of a file using stdlib file_digest."""
+        with Path(path).open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
 def write_json_object_atomic(
     path: str | Path,
     payload: Mapping[str, Any],
@@ -588,19 +606,22 @@ def write_json_object_atomic(
     if not isinstance(payload, Mapping):
         raise TypeError("payload must be a mapping")
     resolved = Path(path).expanduser()
+    serialized = (json.dumps(dict(payload), ensure_ascii=ensure_ascii, indent=indent) + "\n").encode("utf-8")
+    if _sdk_atomic_write_bytes is not None:
+        _sdk_atomic_write_bytes(resolved, serialized)
+        return
     resolved.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
+            mode="wb",
             prefix=f".{resolved.name}.",
             suffix=".tmp",
             dir=resolved.parent,
             delete=False,
         ) as handle:
             temporary_path = Path(handle.name)
-            json.dump(dict(payload), handle, ensure_ascii=ensure_ascii, indent=indent)
+            handle.write(serialized)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_path, resolved)
@@ -608,17 +629,6 @@ def write_json_object_atomic(
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
-
-
-def sha256_bytes(data: bytes) -> str:
-    """Return prefixed SHA-256 digest `sha256:<hex>` for raw bytes."""
-    return f"sha256:{hashlib.sha256(data).hexdigest()}"
-
-
-def sha256_file(path: str | Path) -> str:
-    """Return lowercase hex SHA-256 digest of a file using stdlib file_digest."""
-    with Path(path).open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 __all__ = [
