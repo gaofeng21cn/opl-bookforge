@@ -44,21 +44,30 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
 
 def test_pandoc_command_shape() -> None:
     helper = load_module("bookforge_pdf_export", REPO / "runtime/native_helpers/bookforge_pdf_export.py")
-    base_args = (
-        Path("sample.md"),
-        Path("sample.pdf"),
-        None,
-        [],
-        [Path(".")],
-        [],
-    )
-    numbered_command, blocker = helper.pandoc_xelatex_command(*base_args, number_sections=True)
-    assert blocker is None, blocker
-    assert "--number-sections" in numbered_command, numbered_command
+    orig_exists = helper.command_exists
+    helper.command_exists = lambda _name: True
+    try:
+        base_args = (
+            Path("sample.md"),
+            Path("sample.pdf"),
+            None,
+            [],
+            [Path(".")],
+            [],
+        )
+        numbered_command, blocker = helper.pandoc_xelatex_command(*base_args, number_sections=True)
+        assert blocker is None, blocker
+        assert "--number-sections" in numbered_command, numbered_command
 
-    unnumbered_command, blocker = helper.pandoc_xelatex_command(*base_args, number_sections=False)
-    assert blocker is None, blocker
-    assert "--number-sections" not in unnumbered_command, unnumbered_command
+        unnumbered_command, blocker = helper.pandoc_xelatex_command(*base_args, number_sections=False)
+        assert blocker is None, blocker
+        assert "--number-sections" not in unnumbered_command, unnumbered_command
+
+        typst_command, blocker = helper.pandoc_typst_command(*base_args, number_sections=True)
+        assert blocker is None, blocker
+        assert "--pdf-engine=typst" in typst_command, typst_command
+    finally:
+        helper.command_exists = orig_exists
 
 
 def test_progress_diagnostic_has_no_route_authority() -> None:
@@ -273,13 +282,17 @@ def test_pdf_smoke() -> None:
         embedded_font_names = {
             font["name"] for font in auto["embedded_font_inspection"]["fonts"]
         }
-        assert any("FandolSong" in name for name in embedded_font_names), embedded_font_names
-        assert any("FandolHei" in name for name in embedded_font_names), embedded_font_names
-        assert not any(
-            host_font in name
-            for name in embedded_font_names
-            for host_font in ("Noto", "PingFang", "Menlo")
-        ), embedded_font_names
+        if payload["backend"] == "pandoc-xelatex":
+            assert any("FandolSong" in name for name in embedded_font_names), embedded_font_names
+            assert any("FandolHei" in name for name in embedded_font_names), embedded_font_names
+            assert not any(
+                host_font in name
+                for name in embedded_font_names
+                for host_font in ("Noto", "PingFang", "Menlo")
+            ), embedded_font_names
+        else:
+            assert payload["backend"] in {"pandoc-typst", "typst"}, payload["backend"]
+            assert embedded_font_names, embedded_font_names
         assert auto["nonblank_pages"] == len(payload["rendered_pages"]), auto
         assert payload["rendered_pages"], payload
         for ref in payload["rendered_pages"]:

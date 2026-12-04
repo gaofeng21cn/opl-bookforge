@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -47,16 +48,34 @@ class BackendCompile:
     hard_stop: str | None = None
 
 
+def augmented_tool_env() -> dict[str, str]:
+    env = dict(os.environ)
+    extra = [
+        str(Path.home() / ".local/bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Library/TeX/texbin",
+    ]
+    cur = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    for d in extra:
+        if d not in cur:
+            cur.append(d)
+    env["PATH"] = os.pathsep.join(cur)
+    return env
+
+
 def command_exists(name: str) -> bool:
-    return shutil.which(name) is not None
+    return shutil.which(name, path=augmented_tool_env().get("PATH")) is not None
 
 
 def image_refs_from_pandoc_ast(source_md: Path, root: Path) -> list[str] | None:
-    if not command_exists("pandoc"):
+    pandoc_bin = shutil.which("pandoc", path=augmented_tool_env().get("PATH"))
+    if not pandoc_bin:
         return None
     result = subprocess.run(
-        ["pandoc", str(source_md), "-t", "json"],
+        [pandoc_bin, str(source_md), "-t", "json"],
         cwd=root,
+        env=augmented_tool_env(),
         text=True,
         capture_output=True,
         check=False,
@@ -180,7 +199,7 @@ def prepare_pdf_compile(
             extracted_refs=pandoc_image_refs,
             extraction_method="pandoc_ast" if pandoc_image_refs is not None else None,
         )
-        if args.backend != "pandoc-xelatex":
+        if args.backend not in {"pandoc-xelatex", "pandoc-typst", "typst"}:
             diagnostic = (
                 "unsupported_backend",
                 f"unsupported backend: {args.backend}",
@@ -228,8 +247,12 @@ def compile_backend(
         include_toc=getattr(args, "toc", True),
     )
     if blocker:
-        if blocker in {"pandoc not found", "xelatex not found"}:
-            return BackendCompile(command=command, blocker=blocker, hard_stop=blocker)
+        if blocker in {"pandoc not found", "xelatex not found", "typst not found"}:
+            return BackendCompile(
+                command=command,
+                blocker=blocker,
+                diagnostic=("pdf_compiler_unavailable", blocker),
+            )
         return BackendCompile(
             command=command,
             blocker=blocker,
@@ -281,6 +304,7 @@ def render_pdf_pages(
     prefix: str,
     dpi: int,
 ) -> tuple[str, str | None, list[str]]:
+    os.environ["PATH"] = augmented_tool_env()["PATH"]
     if not command_exists("pdftoppm"):
         return "skipped_missing_pdftoppm", "pdftoppm not found", []
     try:

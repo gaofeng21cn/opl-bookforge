@@ -27,6 +27,7 @@ from pdf_export.profile_and_assets import (
 )
 from pdf_export.artifact_gate import assess_artifact_gate
 from pdf_export.compile_phases import (
+    augmented_tool_env,
     compile_backend,
     finalize_gate,
     prepare_pdf_compile,
@@ -63,7 +64,7 @@ def write_manifest(path: Path | None, payload: dict[str, Any]) -> None:
 
 
 def command_exists(name: str) -> bool:
-    return shutil.which(name) is not None
+    return shutil.which(name, path=augmented_tool_env().get("PATH")) is not None
 
 
 def profile_threshold(profile: dict[str, Any], key: str, default: float) -> float:
@@ -287,10 +288,30 @@ def pandoc_typst_command(
     for header in include_headers:
         if not header.exists():
             return [], f"include header not found: {header}"
+        if header.suffix.lower() == ".tex":
+            continue
         command.extend(["--include-in-header", str(header)])
     if resource_paths:
         command.append(f"--resource-path={os.pathsep.join(str(path) for path in resource_paths)}")
+    latex_only_prefixes = (
+        "documentclass=",
+        "classoption=",
+        "geometry:",
+        "CJKmainfont=",
+        "CJKsansfont=",
+        "CJKmonofont=",
+        "colorlinks=",
+        "linkcolor=",
+        "urlcolor=",
+        "citecolor=",
+        "toccolor=",
+        "fontsize=",
+        "linestretch=",
+        "secnumdepth=",
+    )
     for variable in variables:
+        if variable.startswith(latex_only_prefixes):
+            continue
         command.extend(["-V", variable])
     return command, None
 
@@ -355,21 +376,19 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
         code, error = prepared.diagnostic
         return materialize_progress_diagnostic(payload, code=code, error=error)
 
-    backend_fn = {
+    backend_map = {
         'pandoc-xelatex': pandoc_xelatex_command,
         'pandoc-typst': pandoc_typst_command,
         'typst': native_typst_command,
-    }[args.backend]
-    backend = compile_backend(prepared, backend_fn)
+    }
+    backend = compile_backend(prepared, backend_map[args.backend])
+    if backend.blocker == "xelatex not found" and args.backend == "pandoc-xelatex" and command_exists("pandoc") and command_exists("typst"):
+        fallback_attempt = compile_backend(prepared, pandoc_typst_command)
+        if not fallback_attempt.blocker and not fallback_attempt.diagnostic:
+            payload["requested_backend"] = args.backend
+            payload["backend"] = "pandoc-typst"
+            backend = fallback_attempt
     payload["command"] = backend.command
-    if backend.hard_stop:
-        payload["status"] = "blocked_executor_unavailable"
-        payload["error"] = backend.hard_stop
-        payload["hard_stop"] = {
-            "kind": "executor_unavailable",
-            "blocks_stage_transition": True,
-        }
-        return payload
     if backend.diagnostic:
         code, error = backend.diagnostic
         return materialize_progress_diagnostic(payload, code=code, error=error)
@@ -383,7 +402,8 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
     except OSError as error:
         return materialize_progress_diagnostic(payload, code="invalid_pdf_output_path", error=str(error))
 
-    result = subprocess.run(backend.command, cwd=prepared.root, text=True, capture_output=True, check=False)
+    os.environ["PATH"] = augmented_tool_env()["PATH"]
+    result = subprocess.run(backend.command, cwd=prepared.root, env=augmented_tool_env(), text=True, capture_output=True, check=False)
     if result.returncode != 0:
         if prior_bytes is not None:
             output_pdf.write_bytes(prior_bytes)
