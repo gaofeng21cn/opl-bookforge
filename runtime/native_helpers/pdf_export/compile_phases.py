@@ -304,8 +304,9 @@ def render_pdf_pages(
     prefix: str,
     dpi: int,
 ) -> tuple[str, str | None, list[str]]:
-    os.environ["PATH"] = augmented_tool_env()["PATH"]
-    if not command_exists("pdftoppm"):
+    tool_env = augmented_tool_env()
+    pdftoppm_bin = shutil.which("pdftoppm", path=tool_env.get("PATH"))
+    if not pdftoppm_bin:
         return "skipped_missing_pdftoppm", "pdftoppm not found", []
     try:
         rendered = fw_render_pdf_pages(
@@ -314,6 +315,8 @@ def render_pdf_pages(
             prefix=prefix,
             dpi=dpi,
             cwd=root,
+            pdftoppm_bin=pdftoppm_bin,
+            env=tool_env,
             clean_existing=True,
         )
     except FileNotFoundError:

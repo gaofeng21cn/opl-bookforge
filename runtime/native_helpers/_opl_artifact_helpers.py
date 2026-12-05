@@ -486,23 +486,30 @@ def render_pdf_pages(
     dpi: int = 150,
     cwd: Path | None = None,
     pdftoppm_bin: str | None = None,
+    env: Mapping[str, str] | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     clean_existing: bool = True,
 ) -> list[Path]:
     """Render PDF pages to PNG images via pdftoppm without assigning publication quality."""
-    tool = pdftoppm_bin or shutil.which("pdftoppm")
+    search_path = env.get("PATH") if env is not None else None
+    tool = pdftoppm_bin or shutil.which("pdftoppm", path=search_path)
     if not tool:
         raise FileNotFoundError("pdftoppm not found")
     output_dir.mkdir(parents=True, exist_ok=True)
     if clean_existing:
         for old_page in output_dir.glob(f"{prefix}-*.png"):
             old_page.unlink()
+    run_kwargs: dict[str, Any] = {
+        "cwd": cwd or output_dir,
+        "text": True,
+        "capture_output": True,
+        "check": False,
+    }
+    if env is not None:
+        run_kwargs["env"] = dict(env)
     result = runner(
         [tool, "-png", "-r", str(dpi), str(pdf_path), str(output_dir / prefix)],
-        cwd=cwd or output_dir,
-        text=True,
-        capture_output=True,
-        check=False,
+        **run_kwargs,
     )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "pdftoppm failed").strip()[-2000:]

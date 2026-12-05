@@ -20,6 +20,7 @@ run_helper_tests() {
   python3 "${repo_dir}/runtime/native_helpers/bookforge_imagegen_asset.py" --self-test
   python3 "${repo_dir}/tests/test_verify_helpers.py"
   python3 "${repo_dir}/tests/test_imagegen_host_asset_handler.py"
+  python3 "${repo_dir}/tests/test_bookforge_canon_and_typst.py"
 }
 
 case "${lane}" in
