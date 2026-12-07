@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-bookforge-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-bookforge-logo.png" />
-    <img src="assets/branding/opl-bookforge-logo.png" alt="OPL Book Forge logo" width="132" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-bookforge-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-bookforge-logo.webp" />
+    <img src="assets/branding/opl-bookforge-logo.webp" alt="OPL Book Forge logo" width="132" decoding="async" />
   </picture>
 </p>
 
@@ -14,9 +14,9 @@ OPL Book Forge 帮作者把散落的讲稿、访谈和笔记整理成一本读�
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-bookforge-overview-v2-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-bookforge-overview-v2.png" />
-    <img src="assets/branding/opl-bookforge-overview-v2.png" alt="从故事线到书稿与出版校样" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-bookforge-overview-v2-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-bookforge-overview-v2.webp" />
+    <img src="assets/branding/opl-bookforge-overview-v2.webp" alt="从故事线到书稿与出版校样" width="100%" decoding="async" loading="lazy" />
   </picture>
 </p>
 
