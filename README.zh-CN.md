@@ -13,7 +13,11 @@
 OPL Book Forge 帮作者把散落的讲稿、访谈和笔记整理成一本读者读得懂、作者可以逐章审阅的书。
 
 <p align="center">
-  <img src="assets/branding/opl-bookforge-overview-v2.png" alt="从故事线到书稿与出版校样" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-bookforge-overview-v2-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-bookforge-overview-v2.png" />
+    <img src="assets/branding/opl-bookforge-overview-v2.png" alt="从故事线到书稿与出版校样" width="100%" />
+  </picture>
 </p>
 
 ## 先把一本书想清楚

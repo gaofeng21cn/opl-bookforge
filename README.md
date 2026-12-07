@@ -13,7 +13,11 @@
 OPL Book Forge helps authors turn talks, interviews, and notes into a book readers can follow and authors can review chapter by chapter.
 
 <p align="center">
-  <img src="assets/branding/opl-bookforge-overview-v2.png" alt="From storyline to manuscript and proofs" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/opl-bookforge-overview-v2-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/opl-bookforge-overview-v2.png" />
+    <img src="assets/branding/opl-bookforge-overview-v2.png" alt="From storyline to manuscript and proofs" width="100%" />
+  </picture>
 </p>
 
 ## Shape the book before writing it
