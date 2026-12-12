@@ -68,6 +68,29 @@ class BookforgeCanonAndTypstTests(unittest.TestCase):
             self.assertIsNone(err)
             self.assertEqual(cmd[:2], ["typst", "compile"])
 
+    def test_se019a_wal_pragmas_and_readonly_skips_ddl(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            db = tdir / "book_canon.sqlite"
+            bookforge_canon.upsert_term(db, canonical="注意力机制", translation="Attention")
+            with bookforge_canon._connect(db, read_only=True) as conn:
+                journal = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+                sync_mode = int(conn.execute("PRAGMA synchronous").fetchone()[0])
+                busy = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+            self.assertEqual(journal, "wal")
+            self.assertEqual(sync_mode, 1)
+            self.assertEqual(busy, 5000)
+
+            ch1 = tdir / "ch01.md"
+            ch1.write_text("注意力机制改变了序列建模。\n", encoding="utf-8")
+            with patch.object(
+                bookforge_canon,
+                "SCHEMA_SQL",
+                "INVALID SQL THAT MUST NOT RUN WHEN TABLES EXIST;",
+            ):
+                rep = bookforge_canon.check_chapter_consistency(db, ch1, chapter_id="ch01")
+            self.assertTrue(rep["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,11 +42,23 @@ CREATE TABLE IF NOT EXISTS cases (
 """
 
 
-def _connect(db_path: Path) -> sqlite3.Connection:
+def _schema_ready(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name IN ('terms', 'chapters', 'cases')"
+    ).fetchone()
+    return bool(row and int(row[0]) == 3)
+
+
+def _connect(db_path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA_SQL)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    if not (read_only and _schema_ready(conn)):
+        conn.executescript(SCHEMA_SQL)
     return conn
 
 
@@ -132,7 +144,7 @@ def check_chapter_consistency(db_path: Path, chapter_file: Path, *, chapter_id: 
     char_count = len(text.strip())
     issues: list[dict[str, Any]] = []
 
-    with _connect(db_path) as conn:
+    with _connect(db_path, read_only=True) as conn:
         terms = conn.execute("SELECT * FROM terms").fetchall()
         chapters = {r["chapter_id"]: dict(r) for r in conn.execute("SELECT * FROM chapters").fetchall()}
         cases = conn.execute("SELECT * FROM cases").fetchall()
