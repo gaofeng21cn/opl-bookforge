@@ -238,9 +238,17 @@ def keep_docx_table_rows(path: Path) -> None:
         setting.setAttributeNS(W_NS, "w:val", "1")
     updated = document.toxml(encoding="UTF-8")
     ET.fromstring(updated)
-    with ZipFile(path, "w") as archive:
-        for info, data in entries:
-            archive.writestr(info, updated if info.filename == "word/document.xml" else data)
+    staged_zip = path.with_name(f".{path.name}.rows-{os.getpid()}.tmp")
+    try:
+        with staged_zip.open("wb") as raw_handle:
+            with ZipFile(raw_handle, "w") as archive:
+                for info, data in entries:
+                    archive.writestr(info, updated if info.filename == "word/document.xml" else data)
+            raw_handle.flush()
+            os.fsync(raw_handle.fileno())
+        os.replace(staged_zip, path)
+    finally:
+        staged_zip.unlink(missing_ok=True)
 
 HELPER_DIR = Path(__file__).resolve().parent
 if str(HELPER_DIR) not in sys.path:
@@ -414,18 +422,22 @@ def build_bundle(args: argparse.Namespace) -> dict[str, Any]:
     docx_page_dir = qa_dir / "docx-pages"
     pdf_page_dir = qa_dir / "pdf-pages"
     inspection = qa_dir / "pdf-page-inspection.json"
+    produced_this_run = {"docx": False, "pdf": False}
     payload: dict[str, Any] = {
         "surface_kind": "opl_bookforge_publication_bundle_manifest.v1",
         "version": VERSION,
         "artifact_role": "publication_bundle",
         "status": "blocked",
         "source_markdown": relative_ref(source, root),
+        "produced_this_run": dict(produced_this_run),
         "output_refs": {
-            "docx": relative_ref(docx, root),
-            "pdf": relative_ref(pdf, root),
+            "docx": None,
+            "pdf": None,
         },
         "errors": [],
     }
+    staged_docx = output_dir / f".{args.basename}.tmp-{os.getpid()}.docx"
+    staged_pdf = output_dir / f".{args.basename}.tmp-{os.getpid()}.pdf"
     try:
         source_bytes = source.read_bytes()
         source_text = source_bytes.decode("utf-8")
@@ -479,13 +491,22 @@ def build_bundle(args: argparse.Namespace) -> dict[str, Any]:
         ast = pandoc_json(compiled_source, cwd=root)
         table_count = count_nodes(ast, "Table")
         image_count = count_nodes(ast, "Image")
-        run_command(docx_command(args, source_md=compiled_source, metadata=metadata, output_docx=docx), cwd=root)
-        keep_docx_table_rows(docx)
+        staged_docx.unlink(missing_ok=True)
+        run_command(docx_command(args, source_md=compiled_source, metadata=metadata, output_docx=staged_docx), cwd=root)
+        keep_docx_table_rows(staged_docx)
+        if not staged_docx.is_file() or staged_docx.stat().st_size <= 0:
+            raise BundleError("Pandoc did not produce a non-empty staged DOCX")
+        with staged_docx.open("rb") as docx_fh:
+            os.fsync(docx_fh.fileno())
+        os.replace(staged_docx, docx)
+        produced_this_run["docx"] = True
+
+        staged_pdf.unlink(missing_ok=True)
         pdf_payload = compile_pdf(parse_pdf_args(pdf_args(
             args,
             source_md=compiled_source,
             metadata=metadata,
-            output_pdf=pdf,
+            output_pdf=staged_pdf,
             pdf_manifest=qa_dir / "pdf-export.json",
             inspection=inspection,
             pdf_pages=pdf_page_dir,
@@ -496,6 +517,12 @@ def build_bundle(args: argparse.Namespace) -> dict[str, Any]:
             raise BundleError(f"PDF export did not complete cleanly: {pdf_payload.get('error') or pdf_payload.get('status')}")
         if pdf_payload.get("artifact_gate", {}).get("status") != "passed":
             raise BundleError("publication PDF technical gate has open quality debt")
+        if not staged_pdf.is_file() or staged_pdf.stat().st_size <= 0:
+            raise BundleError("PDF compiler did not produce a non-empty staged PDF")
+        with staged_pdf.open("rb") as pdf_fh:
+            os.fsync(pdf_fh.fileno())
+        os.replace(staged_pdf, pdf)
+        produced_this_run["pdf"] = True
 
         visible_source = visible_ast_text(ast["blocks"])
         docx_readback = docx_body_readback(docx)
@@ -568,6 +595,11 @@ def build_bundle(args: argparse.Namespace) -> dict[str, Any]:
         all_pass = not errors
         payload.update({
             "status": "ready_for_owner_review" if all_pass else "completed_with_quality_debt",
+            "produced_this_run": dict(produced_this_run),
+            "output_refs": {
+                "docx": relative_ref(docx, root),
+                "pdf": relative_ref(pdf, root),
+            },
             "claim_boundary": {
                 "ready_for_owner_review": all_pass,
                 "publication_approval": False,
@@ -617,8 +649,16 @@ def build_bundle(args: argparse.Namespace) -> dict[str, Any]:
         })
         payload["errors"] = errors
     except Exception as exc:
-        payload["status"] = "completed_with_quality_debt" if docx.is_file() or pdf.is_file() else "blocked"
+        payload["produced_this_run"] = dict(produced_this_run)
+        payload["output_refs"] = {
+            "docx": relative_ref(docx, root) if produced_this_run["docx"] else None,
+            "pdf": relative_ref(pdf, root) if produced_this_run["pdf"] else None,
+        }
+        payload["status"] = "completed_with_quality_debt" if any(produced_this_run.values()) else "blocked"
         payload["errors"] = [str(exc)]
+    finally:
+        staged_docx.unlink(missing_ok=True)
+        staged_pdf.unlink(missing_ok=True)
     return payload
 
 

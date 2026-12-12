@@ -248,11 +248,17 @@ def evaluate_host_bitmap(request: dict[str, Any]) -> dict[str, Any]:
 
     bitmap_ref = required_text(bitmap["bitmap_ref"], "bitmap.bitmap_ref")
     raw_expected_sha = bitmap.get("sha256")
+    expected_sha256: str | None = None
     if raw_expected_sha is not None:
-        normalize_sha256(raw_expected_sha, "bitmap.sha256")
+        expected_sha256 = normalize_sha256(raw_expected_sha, "bitmap.sha256")
     try:
         root, asset_path, data = read_contained_regular_file(host["workspace_root"], bitmap_ref)
-        observed_sha256 = sha256_bytes(data)
+        observed_sha256 = normalize_sha256(sha256_bytes(data), "bitmap.observed_sha256")
+        if expected_sha256 is not None and observed_sha256 != expected_sha256:
+            raise AssetValidationError(
+                "bitmap_sha256_mismatch",
+                f"expected {expected_sha256}, observed {observed_sha256}",
+            )
         info = image_info(data, asset_path)
         expected_media_type = optional_text(bitmap.get("media_type"), "bitmap.media_type")
         if expected_media_type and expected_media_type != info["media_type"]:
