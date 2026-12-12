@@ -29,9 +29,10 @@ It resolves the selected book through the same workspace inventory and reads an
 explicit Markdown artifact or a declared output-lifecycle reference. Several
 books or manuscripts require an explicit selection. An optional baseline stays
 inside the same book. The owner helper returns headings, bounded text/diff
-previews, complete-byte SHA-256 values, and a version-bound reopen input. A
-changed manuscript returns `manuscript_revision_changed`; reopening never edits
-or resubmits work. The projection's `review_context` carries artifact references
+previews, complete-byte SHA-256 values, and a version-bound reopen input. When
+a manuscript is edited externally, reopening rebinds to the current bytes with
+`revision_changed=true` and a `manuscript_revision_changed` diagnostic. Reopening
+preserves the author's edits. The projection's `review_context` carries artifact references
 and hashes for the original Framework task action. It stores no separate review
 queue or task status. A proof or DOCX remains a professional-application artifact;
 the shared view reviews the author-facing Markdown source.

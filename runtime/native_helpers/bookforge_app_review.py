@@ -155,9 +155,16 @@ def read_review(value: dict, workspace: str | None = None) -> dict:
     sources = [current, *([baseline] if baseline else [])]
     revision = 'sha256:' + hashlib.sha256(json.dumps(
         [(source['artifact_ref'], source['sha256']) for source in sources], separators=(',', ':')).encode()).hexdigest()
-    if value.get('revision') and value['revision'] != revision:
-        return {'state': 'unavailable', 'reason': 'manuscript_revision_changed',
-                'data': {'book_id': book_id, 'revision': revision, 'items': []}}
+    requested_revision = value.get('revision')
+    revision_changed = bool(requested_revision and requested_revision != revision)
+    if revision_changed:
+        diagnostics.append({
+            'code': 'manuscript_revision_changed',
+            'artifact_ref': current['artifact_ref'],
+            'previous_revision': requested_revision,
+            'current_revision': revision,
+            'status': 'rebound_to_current_bytes',
+        })
     reopen = {'book_id': book_id, 'artifact_path': current['artifact_ref'], 'revision': revision}
     if baseline:
         reopen['baseline_path'] = baseline['artifact_ref']
@@ -173,6 +180,8 @@ def read_review(value: dict, workspace: str | None = None) -> dict:
     item = {'id': current['artifact_ref'], 'title': Path(current['artifact_ref']).name,
             'summary': f"{len(current['headings'])} 个章节标题 · 精确版本审阅" + (f' · {preview_notice}' if preview_notice else ''),
             'book_id': book_id, 'status': 'review_required', 'revision': revision,
+            'revision_changed': revision_changed,
+            **({'previous_revision': requested_revision} if revision_changed else {}),
             'read_input': reopen, 'current': current, 'baseline': baseline,
             'quality_debt': [preview_notice] if preview_notice else [],
             'preview': {'target': current['artifact_ref'], 'after': current['preview'],

@@ -48,9 +48,19 @@ class BookReviewTest(unittest.TestCase):
         self.assertEqual(len(first['review_context']['artifact_hashes']), 2)
         reopened = self.read(first['read_input'])['data']['items'][0]
         self.assertEqual(first['revision'], reopened['revision'])
-        (self.book / 'current.md').write_text('# Concurrent edit\n')
-        self.assertEqual(self.read(first['read_input'])['reason'], 'manuscript_revision_changed')
-        self.assertNotEqual(self.read()['data']['items'][0]['revision'], first['revision'])
+        self.assertFalse(reopened['revision_changed'])
+        (self.book / 'current.md').write_text('# 手工修订稿\n\n## 第一章\n作者手工补充的临床案例。\n')
+        rebound_res = self.read(first['read_input'])
+        self.assertEqual(rebound_res['state'], 'ready')
+        rebound_item = rebound_res['data']['items'][0]
+        self.assertTrue(rebound_item['revision_changed'])
+        self.assertEqual(rebound_item['previous_revision'], first['revision'])
+        self.assertNotEqual(rebound_item['revision'], first['revision'])
+        self.assertEqual(rebound_item['read_input']['revision'], rebound_item['revision'])
+        self.assertIn('作者手工补充的临床案例', rebound_item['preview']['after'])
+        self.assertEqual(rebound_res['data']['diagnostics'][0]['code'], 'manuscript_revision_changed')
+        strict_res = self.read({**first['read_input'], 'require_exact_revision': True})
+        self.assertEqual(strict_res['data']['items'][0]['revision'], rebound_item['revision'])
 
     def test_foreign_book_and_symlink_refused(self):
         with self.assertRaisesRegex(ValueError, 'selected book'):

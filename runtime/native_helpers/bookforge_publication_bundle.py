@@ -15,13 +15,107 @@ import shutil
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
+from contextlib import contextmanager
+import fcntl
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+import uuid
 from xml.dom import minidom
 from zipfile import ZipFile
 
 class BundleError(RuntimeError):
     pass
+
+
+@contextmanager
+def _exclusive_bundle_lock(output_dir: Path, basename: str) -> Iterator[None]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = output_dir / f".{basename}.bundle.lock"
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _sync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _recover_delivery(pending: Path, targets: tuple[Path, ...]) -> None:
+    if not pending.is_dir():
+        return
+    # Only undo files actually promoted by this writer. Keep concurrent replacements.
+    for dest in targets:
+        candidate = pending / ("new-" + dest.name)
+        if not dest.exists() or not candidate.samefile(dest):
+            continue
+        old = pending / ("old-" + dest.name)
+        if old.exists():
+            os.replace(old, dest)
+        else:
+            dest.unlink()
+    _sync_directory(targets[0].parent)
+    _finish_delivery(pending)
+
+
+def _finish_delivery(pending: Path) -> None:
+    done = pending.with_name(f"{pending.name}.done-{uuid.uuid4().hex}")
+    os.rename(pending, done)
+    _sync_directory(done.parent)
+    shutil.rmtree(done, ignore_errors=True)
+
+
+def _publish_delivery(pending: Path, pairs: dict[Path, Path]) -> None:
+    # Prepare hard links before exposing the recoverable phase under the writer lock.
+    scratch = pending.with_name(f"{pending.name}.preparing-{uuid.uuid4().hex}")
+    scratch.mkdir(mode=0o700)
+    try:
+        for dest, staged in pairs.items():
+            with staged.open("rb") as handle:
+                os.fsync(handle.fileno())
+            os.link(staged, scratch / ("new-" + dest.name))
+            if dest.exists():
+                os.link(dest, scratch / ("old-" + dest.name))
+        _sync_directory(scratch)
+        os.rename(scratch, pending)
+        _sync_directory(pending.parent)
+        try:
+            for dest, staged in pairs.items():
+                os.replace(staged, dest)
+            _sync_directory(next(iter(pairs)).parent)
+            for dest in pairs:
+                if not dest.samefile(pending / ("new-" + dest.name)):
+                    raise OSError(f"Delivery changed while publishing {dest}")
+        except BaseException:
+            _recover_delivery(pending, tuple(pairs))
+            raise
+        _finish_delivery(pending)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _promote_bundle_pair_atomic(
+    *,
+    staged_docx: Path,
+    target_docx: Path,
+    staged_pdf: Path,
+    target_pdf: Path,
+) -> None:
+    pending = target_docx.with_name(f".{target_docx.stem}.bundle.pending")
+    try:
+        _recover_delivery(pending, (target_docx, target_pdf))
+        _publish_delivery(pending, {target_docx: staged_docx, target_pdf: staged_pdf})
+    except OSError as exc:
+        raise BundleError(f"DOCX/PDF bundle promotion failed: {exc}") from exc
 
 
 def normalized_text(value: str) -> str:
@@ -436,218 +530,228 @@ def build_bundle(args: argparse.Namespace) -> dict[str, Any]:
         },
         "errors": [],
     }
-    staged_docx = output_dir / f".{args.basename}.tmp-{os.getpid()}.docx"
-    staged_pdf = output_dir / f".{args.basename}.tmp-{os.getpid()}.pdf"
+    staging_dir = output_dir / f".{args.basename}.staging-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    staged_docx = staging_dir / f"{args.basename}.docx"
+    staged_pdf = staging_dir / f"{args.basename}.pdf"
     try:
-        source_bytes = source.read_bytes()
-        source_text = source_bytes.decode("utf-8")
-        body_text, title_block_removed = strip_title_block(
-            source_text, title=args.title, author=args.author, date=args.date
-        )
-        if not body_text.strip():
-            raise BundleError("no manuscript body remains after title-block handling")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        qa_dir.mkdir(parents=True, exist_ok=True)
-        build_inputs = qa_dir / "build-inputs"
-        build_inputs.mkdir(parents=True, exist_ok=True)
-        fontconfig = prepare_fontconfig(args.fontconfig_file, build_inputs=build_inputs)
-        compiled_source = build_inputs / "source.md"
-        metadata = build_inputs / "metadata.yaml"
-        design_profile = build_inputs / "publication-design-profile.json"
-        compiled_source.write_text(body_text, encoding="utf-8")
-        compiled_source_sha256 = sha256_file(compiled_source)
-        metadata.write_text(
-            "\n".join([
-                f"title: {yaml_scalar(args.title)}",
-                f"author: {yaml_scalar(args.author)}",
-                f"date: {yaml_scalar(args.date)}",
-                "lang: zh-CN",
-                "subject: Book Forge publication bundle",
-                "",
-            ]),
-            encoding="utf-8",
-        )
-        from pdf_export.profile_and_assets import resolve_publication_profile
-        profile, profile_path, error = resolve_publication_profile(args.publication_profile, root)
-        if error:
-            raise BundleError(error)
-        from pdf_export.profile_and_assets import resolve_profile_path
-        selected_reference = args.reference_doc or resolve_profile_path(profile.get("word_reference_doc"), profile_path, root)
-        if selected_reference is None:
-            selected_reference = TABLE_WIDTH_FILTER.parent / "pdf_profiles/bookforge-zh-a4-publication-reference.docx"
-        if not selected_reference.is_file():
-            raise BundleError(f"Word reference document not found: {selected_reference}")
-        retained_reference = build_inputs / "reference.docx"
-        retained_reference.write_bytes(selected_reference.read_bytes())
-        args.reference_doc = retained_reference
-        embedded_design = profile.get("publication_design_profile") if isinstance(profile, dict) else None
-        if args.publication_design_profile:
-            design_profile.write_text(Path(args.publication_design_profile).read_text(encoding="utf-8"), encoding="utf-8")
-        elif isinstance(embedded_design, dict):
-            design_profile.write_text(json.dumps(embedded_design, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        else:
-            raise BundleError("publication profile has no publication_design_profile; provide --publication-design-profile")
+        with _exclusive_bundle_lock(output_dir, args.basename):
+            _recover_delivery(output_dir / f".{args.basename}.bundle.pending", (docx, pdf))
+            source_bytes = source.read_bytes()
+            source_text = source_bytes.decode("utf-8")
+            body_text, title_block_removed = strip_title_block(
+                source_text, title=args.title, author=args.author, date=args.date
+            )
+            if not body_text.strip():
+                raise BundleError("no manuscript body remains after title-block handling")
+            output_dir.mkdir(parents=True, exist_ok=True)
+            staging_dir.mkdir(parents=True, exist_ok=True)
+            qa_dir.mkdir(parents=True, exist_ok=True)
+            build_inputs = qa_dir / "build-inputs"
+            build_inputs.mkdir(parents=True, exist_ok=True)
+            fontconfig = prepare_fontconfig(args.fontconfig_file, build_inputs=build_inputs)
+            compiled_source = build_inputs / "source.md"
+            metadata = build_inputs / "metadata.yaml"
+            design_profile = build_inputs / "publication-design-profile.json"
+            compiled_source.write_text(body_text, encoding="utf-8")
+            compiled_source_sha256 = sha256_file(compiled_source)
+            metadata.write_text(
+                "\n".join([
+                    f"title: {yaml_scalar(args.title)}",
+                    f"author: {yaml_scalar(args.author)}",
+                    f"date: {yaml_scalar(args.date)}",
+                    "lang: zh-CN",
+                    "subject: Book Forge publication bundle",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            from pdf_export.profile_and_assets import resolve_publication_profile
+            profile, profile_path, error = resolve_publication_profile(args.publication_profile, root)
+            if error:
+                raise BundleError(error)
+            from pdf_export.profile_and_assets import resolve_profile_path
+            selected_reference = args.reference_doc or resolve_profile_path(profile.get("word_reference_doc"), profile_path, root)
+            if selected_reference is None:
+                selected_reference = TABLE_WIDTH_FILTER.parent / "pdf_profiles/bookforge-zh-a4-publication-reference.docx"
+            if not selected_reference.is_file():
+                raise BundleError(f"Word reference document not found: {selected_reference}")
+            retained_reference = build_inputs / "reference.docx"
+            retained_reference.write_bytes(selected_reference.read_bytes())
+            args.reference_doc = retained_reference
+            embedded_design = profile.get("publication_design_profile") if isinstance(profile, dict) else None
+            if args.publication_design_profile:
+                design_profile.write_text(Path(args.publication_design_profile).read_text(encoding="utf-8"), encoding="utf-8")
+            elif isinstance(embedded_design, dict):
+                design_profile.write_text(json.dumps(embedded_design, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            else:
+                raise BundleError("publication profile has no publication_design_profile; provide --publication-design-profile")
 
-        ast = pandoc_json(compiled_source, cwd=root)
-        table_count = count_nodes(ast, "Table")
-        image_count = count_nodes(ast, "Image")
-        staged_docx.unlink(missing_ok=True)
-        run_command(docx_command(args, source_md=compiled_source, metadata=metadata, output_docx=staged_docx), cwd=root)
-        keep_docx_table_rows(staged_docx)
-        if not staged_docx.is_file() or staged_docx.stat().st_size <= 0:
-            raise BundleError("Pandoc did not produce a non-empty staged DOCX")
-        with staged_docx.open("rb") as docx_fh:
-            os.fsync(docx_fh.fileno())
-        os.replace(staged_docx, docx)
-        produced_this_run["docx"] = True
+            ast = pandoc_json(compiled_source, cwd=root)
+            table_count = count_nodes(ast, "Table")
+            image_count = count_nodes(ast, "Image")
+            staged_docx.unlink(missing_ok=True)
+            run_command(docx_command(args, source_md=compiled_source, metadata=metadata, output_docx=staged_docx), cwd=root)
+            keep_docx_table_rows(staged_docx)
+            if not staged_docx.is_file() or staged_docx.stat().st_size <= 0:
+                raise BundleError("Pandoc did not produce a non-empty staged DOCX")
+            with staged_docx.open("rb") as docx_fh:
+                os.fsync(docx_fh.fileno())
 
-        staged_pdf.unlink(missing_ok=True)
-        pdf_payload = compile_pdf(parse_pdf_args(pdf_args(
-            args,
-            source_md=compiled_source,
-            metadata=metadata,
-            output_pdf=staged_pdf,
-            pdf_manifest=qa_dir / "pdf-export.json",
-            inspection=inspection,
-            pdf_pages=pdf_page_dir,
-            design_profile=design_profile,
-        )))
-        write_pdf_manifest(qa_dir / "pdf-export.json", pdf_payload)
-        if pdf_payload.get("status") != "generated":
-            raise BundleError(f"PDF export did not complete cleanly: {pdf_payload.get('error') or pdf_payload.get('status')}")
-        if pdf_payload.get("artifact_gate", {}).get("status") != "passed":
-            raise BundleError("publication PDF technical gate has open quality debt")
-        if not staged_pdf.is_file() or staged_pdf.stat().st_size <= 0:
-            raise BundleError("PDF compiler did not produce a non-empty staged PDF")
-        with staged_pdf.open("rb") as pdf_fh:
-            os.fsync(pdf_fh.fileno())
-        os.replace(staged_pdf, pdf)
-        produced_this_run["pdf"] = True
+            staged_pdf.unlink(missing_ok=True)
+            pdf_payload = compile_pdf(parse_pdf_args(pdf_args(
+                args,
+                source_md=compiled_source,
+                metadata=metadata,
+                output_pdf=staged_pdf,
+                pdf_manifest=qa_dir / "pdf-export.json",
+                inspection=inspection,
+                pdf_pages=pdf_page_dir,
+                design_profile=design_profile,
+            )))
+            write_pdf_manifest(qa_dir / "pdf-export.json", pdf_payload)
+            if pdf_payload.get("status") != "generated":
+                raise BundleError(f"PDF export did not complete cleanly: {pdf_payload.get('error') or pdf_payload.get('status')}")
+            if pdf_payload.get("artifact_gate", {}).get("status") != "passed":
+                raise BundleError("publication PDF technical gate has open quality debt")
+            if not staged_pdf.is_file() or staged_pdf.stat().st_size <= 0:
+                raise BundleError("PDF compiler did not produce a non-empty staged PDF")
+            with staged_pdf.open("rb") as pdf_fh:
+                os.fsync(pdf_fh.fileno())
 
-        visible_source = visible_ast_text(ast["blocks"])
-        docx_readback = docx_body_readback(docx)
-        notes = note_integrity(ast["blocks"], docx_readback)
-        pdf_body_text = pdf_text_readback(pdf, cwd=root)
-        docx_body_text = docx_readback["text"]
-        norm_docx = normalized_text(docx_body_text)
-        norm_pdf = normalized_text(pdf_body_text)
-        coverage_docx = source_coverage(visible_source, docx_body_text)
-        coverage_pdf = source_coverage(visible_source, pdf_body_text)
-        text_equal = norm_docx == norm_pdf
-        similarity = difflib.SequenceMatcher(a=norm_docx, b=norm_pdf, autojunk=False).ratio()
-        docx_pages = render_docx(docx, output_dir=docx_page_dir, prefix="docx-page", cwd=root,
-                                 soffice=args.soffice, fontconfig=fontconfig)
-        docx_render_pdf = docx_page_dir / f"{docx.stem}.pdf"
-        render_readback = rendered_text_integrity(visible_source, pdf_text_readback(docx_render_pdf, cwd=root),
-                                                   title=args.title, author=args.author, date=args.date)
-        pdf_pages = sorted(pdf_page_dir.glob("pdf-page-*.png"))
-        docx_page_count = len(docx_pages)
-        pdf_page_count = len(pdf_pages)
-        pdf_inspection = pdf_payload.get("rendered_page_inspection") or {}
-        font_inspection = pdf_inspection.get("embedded_font_inspection") or {}
-        expected_identity = [normalized_text(args.title), normalized_text(args.author), normalized_text(args.date)]
-        identity_in_docx = all(value in norm_docx for value in expected_identity)
-        identity_in_pdf = all(value in norm_pdf for value in expected_identity)
-        image_refs = pdf_payload.get("markdown_image_refs") or {}
-        parity = {
-            "title_byline_date_equality": identity_in_docx and identity_in_pdf,
-            "normalized_text_parity": text_equal,
-            "source_coverage_docx": round(coverage_docx, 6),
-            "source_coverage_pdf": round(coverage_pdf, 6),
-            "source_coverage_docx_render": round(render_readback["source_coverage"], 6),
-            "docx_render_title_byline_date_present": render_readback["title_byline_date_present"],
-            "source_coverage_threshold": MIN_SOURCE_COVERAGE,
-            "source_coverage_method": "nfkc_cjk_character_latin_word_multiset",
-            "normalized_text_similarity": round(similarity, 6),
-            "table_count_parity": table_count == docx_readback["table_count"],
-            "note_count_parity": notes["count_parity"],
-            "note_text_parity": notes["text_parity"],
-            "figure_count_parity": (
-                image_count == docx_readback["figure_count"]
-                and image_count == image_refs.get("total", -1)
-                and image_refs.get("missing_count", -1) == 0
-            ),
-        }
-        page_and_font = {
-            "docx_page_count": docx_page_count,
-            "pdf_page_count": pdf_page_count,
-            "docx_rendered_page_refs": [relative_ref(path, root) for path in docx_pages],
-            "pdf_rendered_page_refs": [relative_ref(path, root) for path in pdf_pages],
-            "pdf_font_readback": font_inspection.get("status", "missing"),
-            "embedded_pdf_font_count": font_inspection.get("embedded_font_count", 0),
-        }
-        errors = [key for key in ("title_byline_date_equality", "table_count_parity", "figure_count_parity",
-                                  "note_count_parity", "note_text_parity") if not parity[key]]
-        if coverage_docx < MIN_SOURCE_COVERAGE:
-            errors.append("docx_source_coverage_below_threshold")
-        if coverage_pdf < MIN_SOURCE_COVERAGE:
-            errors.append("pdf_source_coverage_below_threshold")
-        if render_readback["source_coverage"] < MIN_SOURCE_COVERAGE:
-            errors.append("docx_render_source_coverage_below_threshold")
-        if not render_readback["title_byline_date_present"]:
-            errors.append("docx_render_title_byline_date_missing")
-        if not docx_page_count:
-            errors.append("docx_rendered_pages_missing")
-        if not pdf_page_count:
-            errors.append("pdf_rendered_pages_missing")
-        if page_and_font["pdf_font_readback"] != "passed":
-            errors.append("pdf_embedded_font_readback_not_passed")
-        all_pass = not errors
-        payload.update({
-            "status": "ready_for_owner_review" if all_pass else "completed_with_quality_debt",
-            "produced_this_run": dict(produced_this_run),
-            "output_refs": {
-                "docx": relative_ref(docx, root),
-                "pdf": relative_ref(pdf, root),
-            },
-            "claim_boundary": {
-                "ready_for_owner_review": all_pass,
-                "publication_approval": False,
-                "final_export_acceptance": False,
-            },
-            "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
-            "compiled_markdown_sha256": compiled_source_sha256,
-            "docx_sha256": sha256_file(docx),
-            "pdf_sha256": sha256_file(pdf),
-            "source_metadata": {"title": args.title, "author": args.author, "date": args.date},
-            "source_content": {"table_count": table_count, "figure_count": image_count, "title_block_removed": title_block_removed},
-            "docx_readback": {"table_count": docx_readback["table_count"], "figure_count": docx_readback["figure_count"]},
-            "pdf_export_status": pdf_payload.get("status"),
-            "pdf_artifact_gate": pdf_payload.get("artifact_gate", {}).get("status"),
-            "parity": parity,
-            "note_integrity": notes,
-            "build_evidence_refs": {
-                "compiled_markdown": relative_ref(compiled_source, root),
-                "metadata": relative_ref(metadata, root),
-                "design_profile": relative_ref(design_profile, root),
-                "pdf_export_receipt": relative_ref(qa_dir / "pdf-export.json", root),
-                "docx_render_pdf": relative_ref(docx_render_pdf, root),
-                "reference_docx": relative_ref(args.reference_doc, root) if args.reference_doc else None,
-                "reference_docx_sha256": sha256_file(args.reference_doc),
-                "publication_profile": relative_ref(profile_path, root) if profile_path else None,
-                "fontconfig": relative_ref(fontconfig, root) if fontconfig else None,
-            },
-            "page_and_font": page_and_font,
-            "pdf_export_evidence": {
-                "artifact_role": pdf_payload.get("artifact_role"),
-                "backend": pdf_payload.get("backend"),
-                "status": pdf_payload.get("status"),
-                "source_markdown": relative_ref(source, root),
-                "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
+            visible_source = visible_ast_text(ast["blocks"])
+            docx_readback = docx_body_readback(staged_docx)
+            notes = note_integrity(ast["blocks"], docx_readback)
+            pdf_body_text = pdf_text_readback(staged_pdf, cwd=root)
+            docx_body_text = docx_readback["text"]
+            norm_docx = normalized_text(docx_body_text)
+            norm_pdf = normalized_text(pdf_body_text)
+            coverage_docx = source_coverage(visible_source, docx_body_text)
+            coverage_pdf = source_coverage(visible_source, pdf_body_text)
+            text_equal = norm_docx == norm_pdf
+            similarity = difflib.SequenceMatcher(a=norm_docx, b=norm_pdf, autojunk=False).ratio()
+            docx_pages = render_docx(staged_docx, output_dir=docx_page_dir, prefix="docx-page", cwd=root,
+                                     soffice=args.soffice, fontconfig=fontconfig)
+            docx_render_pdf = docx_page_dir / f"{docx.stem}.pdf"
+            render_readback = rendered_text_integrity(visible_source, pdf_text_readback(docx_render_pdf, cwd=root),
+                                                       title=args.title, author=args.author, date=args.date)
+
+            _promote_bundle_pair_atomic(
+                staged_docx=staged_docx,
+                target_docx=docx,
+                staged_pdf=staged_pdf,
+                target_pdf=pdf,
+            )
+            produced_this_run["docx"] = True
+            produced_this_run["pdf"] = True
+
+            pdf_pages = sorted(pdf_page_dir.glob("pdf-page-*.png"))
+            docx_page_count = len(docx_pages)
+            pdf_page_count = len(pdf_pages)
+            pdf_inspection = pdf_payload.get("rendered_page_inspection") or {}
+            font_inspection = pdf_inspection.get("embedded_font_inspection") or {}
+            expected_identity = [normalized_text(args.title), normalized_text(args.author), normalized_text(args.date)]
+            identity_in_docx = all(value in norm_docx for value in expected_identity)
+            identity_in_pdf = all(value in norm_pdf for value in expected_identity)
+            image_refs = pdf_payload.get("markdown_image_refs") or {}
+            parity = {
+                "title_byline_date_equality": identity_in_docx and identity_in_pdf,
+                "normalized_text_parity": text_equal,
+                "source_coverage_docx": round(coverage_docx, 6),
+                "source_coverage_pdf": round(coverage_pdf, 6),
+                "source_coverage_docx_render": round(render_readback["source_coverage"], 6),
+                "docx_render_title_byline_date_present": render_readback["title_byline_date_present"],
+                "source_coverage_threshold": MIN_SOURCE_COVERAGE,
+                "source_coverage_method": "nfkc_cjk_character_latin_word_multiset",
+                "normalized_text_similarity": round(similarity, 6),
+                "table_count_parity": table_count == docx_readback["table_count"],
+                "note_count_parity": notes["count_parity"],
+                "note_text_parity": notes["text_parity"],
+                "figure_count_parity": (
+                    image_count == docx_readback["figure_count"]
+                    and image_count == image_refs.get("total", -1)
+                    and image_refs.get("missing_count", -1) == 0
+                ),
+            }
+            page_and_font = {
+                "docx_page_count": docx_page_count,
                 "pdf_page_count": pdf_page_count,
-                "rendered_page_refs": [relative_ref(path, root) for path in pdf_pages],
-                "embedded_font_inspection": font_inspection,
-                "artifact_gate": pdf_payload.get("artifact_gate"),
-                "markdown_image_refs": image_refs,
-            },
-            "quality_boundary": {
-                "fast_path_is_orchestration_only": True,
-                "rendered_page_review_required": True,
-                "bundle_is_publication_approval": False,
-                "bundle_is_final_export": False,
-            },
-        })
-        payload["errors"] = errors
+                "docx_rendered_page_refs": [relative_ref(path, root) for path in docx_pages],
+                "pdf_rendered_page_refs": [relative_ref(path, root) for path in pdf_pages],
+                "pdf_font_readback": font_inspection.get("status", "missing"),
+                "embedded_pdf_font_count": font_inspection.get("embedded_font_count", 0),
+            }
+            errors = [key for key in ("title_byline_date_equality", "table_count_parity", "figure_count_parity",
+                                      "note_count_parity", "note_text_parity") if not parity[key]]
+            if coverage_docx < MIN_SOURCE_COVERAGE:
+                errors.append("docx_source_coverage_below_threshold")
+            if coverage_pdf < MIN_SOURCE_COVERAGE:
+                errors.append("pdf_source_coverage_below_threshold")
+            if render_readback["source_coverage"] < MIN_SOURCE_COVERAGE:
+                errors.append("docx_render_source_coverage_below_threshold")
+            if not render_readback["title_byline_date_present"]:
+                errors.append("docx_render_title_byline_date_missing")
+            if not docx_page_count:
+                errors.append("docx_rendered_pages_missing")
+            if not pdf_page_count:
+                errors.append("pdf_rendered_pages_missing")
+            if page_and_font["pdf_font_readback"] != "passed":
+                errors.append("pdf_embedded_font_readback_not_passed")
+            all_pass = not errors
+            payload.update({
+                "status": "ready_for_owner_review" if all_pass else "completed_with_quality_debt",
+                "produced_this_run": dict(produced_this_run),
+                "output_refs": {
+                    "docx": relative_ref(docx, root),
+                    "pdf": relative_ref(pdf, root),
+                },
+                "claim_boundary": {
+                    "ready_for_owner_review": all_pass,
+                    "publication_approval": False,
+                    "final_export_acceptance": False,
+                },
+                "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
+                "compiled_markdown_sha256": compiled_source_sha256,
+                "docx_sha256": sha256_file(docx),
+                "pdf_sha256": sha256_file(pdf),
+                "source_metadata": {"title": args.title, "author": args.author, "date": args.date},
+                "source_content": {"table_count": table_count, "figure_count": image_count, "title_block_removed": title_block_removed},
+                "docx_readback": {"table_count": docx_readback["table_count"], "figure_count": docx_readback["figure_count"]},
+                "pdf_export_status": pdf_payload.get("status"),
+                "pdf_artifact_gate": pdf_payload.get("artifact_gate", {}).get("status"),
+                "parity": parity,
+                "note_integrity": notes,
+                "build_evidence_refs": {
+                    "compiled_markdown": relative_ref(compiled_source, root),
+                    "metadata": relative_ref(metadata, root),
+                    "design_profile": relative_ref(design_profile, root),
+                    "pdf_export_receipt": relative_ref(qa_dir / "pdf-export.json", root),
+                    "docx_render_pdf": relative_ref(docx_render_pdf, root),
+                    "reference_docx": relative_ref(args.reference_doc, root) if args.reference_doc else None,
+                    "reference_docx_sha256": sha256_file(args.reference_doc),
+                    "publication_profile": relative_ref(profile_path, root) if profile_path else None,
+                    "fontconfig": relative_ref(fontconfig, root) if fontconfig else None,
+                },
+                "page_and_font": page_and_font,
+                "pdf_export_evidence": {
+                    "artifact_role": pdf_payload.get("artifact_role"),
+                    "backend": pdf_payload.get("backend"),
+                    "status": pdf_payload.get("status"),
+                    "source_markdown": relative_ref(source, root),
+                    "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
+                    "pdf_page_count": pdf_page_count,
+                    "rendered_page_refs": [relative_ref(path, root) for path in pdf_pages],
+                    "embedded_font_inspection": font_inspection,
+                    "artifact_gate": pdf_payload.get("artifact_gate"),
+                    "markdown_image_refs": image_refs,
+                },
+                "quality_boundary": {
+                    "fast_path_is_orchestration_only": True,
+                    "rendered_page_review_required": True,
+                    "bundle_is_publication_approval": False,
+                    "bundle_is_final_export": False,
+                },
+            })
+            payload["errors"] = errors
     except Exception as exc:
         payload["produced_this_run"] = dict(produced_this_run)
         payload["output_refs"] = {
@@ -657,8 +761,8 @@ def build_bundle(args: argparse.Namespace) -> dict[str, Any]:
         payload["status"] = "completed_with_quality_debt" if any(produced_this_run.values()) else "blocked"
         payload["errors"] = [str(exc)]
     finally:
-        staged_docx.unlink(missing_ok=True)
-        staged_pdf.unlink(missing_ok=True)
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
     return payload
 
 
