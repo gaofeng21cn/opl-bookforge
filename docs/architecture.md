@@ -9,7 +9,7 @@ Machine boundary: Human-readable architecture boundary. Machine truth remains in
 
 This repo owns book-domain truth, manuscript quality rules, style policy, figure/table planning, export/publication verdict boundaries, artifact authority, memory body, and owner receipts.
 
-The descriptor's [artifact lifecycle Profile](../contracts/workspace_artifact_lifecycle_profile.json)
+The descriptor's [artifact lifecycle Profile](../contracts/publication_bundle_contract.json)
 declares book output directories and roles. Framework `opl workspace init` / `WorkspaceService` copies it into a project
 only when that project has no lifecycle Profile, and the shared artifact inventory consumes those
 declarations. Existing project Profiles remain authoritative; undeclared outputs retain generic
