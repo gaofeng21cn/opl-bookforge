@@ -5,8 +5,10 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -366,6 +368,68 @@ def materialize_progress_diagnostic(payload: dict[str, Any], *, code: str, error
     return payload
 
 
+def _sync_directory(directory: Path) -> None:
+    try:
+        dir_fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(dir_fd)
+
+
+def _run_compile_with_timeout(
+    command: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_sec: float = 600.0,
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_sec)
+        return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        stdout, stderr = proc.communicate()
+        return subprocess.CompletedProcess(
+            command,
+            124,
+            stdout or "",
+            (stderr or "") + f"\npdf compile timed out after {timeout_sec:.0f}s",
+        )
+    except BaseException:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.communicate(timeout=2.0)
+        except Exception:
+            pass
+        raise
+
+
 def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
     prepared = prepare_pdf_compile(
         args,
@@ -376,25 +440,7 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
         code, error = prepared.diagnostic
         return materialize_progress_diagnostic(payload, code=code, error=error)
 
-    backend_map = {
-        'pandoc-xelatex': pandoc_xelatex_command,
-        'pandoc-typst': pandoc_typst_command,
-        'typst': native_typst_command,
-    }
-    backend = compile_backend(prepared, backend_map[args.backend])
-    if backend.blocker == "xelatex not found" and args.backend == "pandoc-xelatex" and command_exists("pandoc") and command_exists("typst"):
-        fallback_attempt = compile_backend(prepared, pandoc_typst_command)
-        if not fallback_attempt.blocker and not fallback_attempt.diagnostic:
-            payload["requested_backend"] = args.backend
-            payload["backend"] = "pandoc-typst"
-            backend = fallback_attempt
-    payload["command"] = backend.command
-    if backend.diagnostic:
-        code, error = backend.diagnostic
-        return materialize_progress_diagnostic(payload, code=code, error=error)
-
     output_pdf = prepared.output_pdf
-    prior_bytes = output_pdf.read_bytes() if output_pdf.is_file() else None
     try:
         if output_pdf == prepared.source_md or (output_pdf.exists() and not output_pdf.is_file()):
             raise OSError(f"invalid PDF destination: {output_pdf}")
@@ -402,19 +448,77 @@ def compile_pdf(args: argparse.Namespace) -> dict[str, Any]:
     except OSError as error:
         return materialize_progress_diagnostic(payload, code="invalid_pdf_output_path", error=str(error))
 
-    os.environ["PATH"] = augmented_tool_env()["PATH"]
-    result = subprocess.run(backend.command, cwd=prepared.root, env=augmented_tool_env(), text=True, capture_output=True, check=False)
-    if result.returncode != 0:
-        if prior_bytes is not None:
-            output_pdf.write_bytes(prior_bytes)
-            payload["preserved_previous_pdf_on_error"] = True
-        elif prepared.output_pdf.exists():
-            prepared.output_pdf.unlink()
-        return materialize_progress_diagnostic(
-            payload,
-            code="pdf_compile_failed",
-            error=(result.stderr or result.stdout or "pandoc failed").strip()[-2000:],
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{output_pdf.name}.stage-",
+        suffix=output_pdf.suffix or ".pdf",
+        dir=str(output_pdf.parent),
+    )
+    os.close(fd)
+    staged_pdf = Path(tmp_name)
+    # Remove the empty placeholder so backends like typst/pandoc create cleanly at staged_pdf.
+    try:
+        staged_pdf.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    backend_map = {
+        'pandoc-xelatex': pandoc_xelatex_command,
+        'pandoc-typst': pandoc_typst_command,
+        'typst': native_typst_command,
+    }
+    try:
+        prepared.output_pdf = staged_pdf
+        backend = compile_backend(prepared, backend_map[args.backend])
+        if backend.blocker == "xelatex not found" and args.backend == "pandoc-xelatex" and command_exists("pandoc") and command_exists("typst"):
+            fallback_attempt = compile_backend(prepared, pandoc_typst_command)
+            if not fallback_attempt.blocker and not fallback_attempt.diagnostic:
+                payload["requested_backend"] = args.backend
+                payload["backend"] = "pandoc-typst"
+                backend = fallback_attempt
+        payload["command"] = backend.command
+        if backend.diagnostic:
+            code, error = backend.diagnostic
+            return materialize_progress_diagnostic(payload, code=code, error=error)
+
+        env = augmented_tool_env()
+        os.environ["PATH"] = env["PATH"]
+        raw_timeout = os.environ.get("OPL_BOOKFORGE_PDF_TIMEOUT_SEC", "").strip()
+        timeout_sec = 600.0
+        if raw_timeout:
+            try:
+                parsed_t = float(raw_timeout)
+                if parsed_t > 0:
+                    timeout_sec = parsed_t
+            except ValueError:
+                pass
+        result = _run_compile_with_timeout(
+            backend.command,
+            cwd=prepared.root,
+            env=env,
+            timeout_sec=timeout_sec,
         )
+        if result.returncode != 0 or not staged_pdf.is_file() or staged_pdf.stat().st_size == 0:
+            if output_pdf.is_file():
+                payload["preserved_previous_pdf_on_error"] = True
+            return materialize_progress_diagnostic(
+                payload,
+                code="pdf_compile_failed",
+                error=(result.stderr or result.stdout or "pandoc failed").strip()[-2000:],
+            )
+
+        with staged_pdf.open("rb+") as handle:
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(staged_pdf, output_pdf)
+        _sync_directory(output_pdf.parent)
+        staged_pdf = None
+    finally:
+        prepared.output_pdf = output_pdf
+        if staged_pdf is not None:
+            try:
+                staged_pdf.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     payload["status"] = "generated"
     payload["error"] = None

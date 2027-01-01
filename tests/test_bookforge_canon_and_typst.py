@@ -29,6 +29,13 @@ class BookforgeCanonAndTypstTests(unittest.TestCase):
             )
             bookforge_canon.register_chapter(
                 db,
+                chapter_id="ch01",
+                title="第一章 实证起点",
+                core_question="为何需要对照证据？",
+                word_budget=5000,
+            )
+            bookforge_canon.register_chapter(
+                db,
                 chapter_id="ch02",
                 title="第二章 序贯工作流",
                 core_question="如何避免多步推理失焦？",
@@ -90,6 +97,68 @@ class BookforgeCanonAndTypstTests(unittest.TestCase):
             ):
                 rep = bookforge_canon.check_chapter_consistency(db, ch1, chapter_id="ch01")
             self.assertTrue(rep["ok"])
+
+    def test_canon_enforces_fk_and_positive_word_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "book_canon.sqlite"
+            with self.assertRaises(ValueError):
+                bookforge_canon.register_chapter(
+                    db,
+                    chapter_id="ch01",
+                    title="第一章",
+                    core_question="问题",
+                    word_budget=0,
+                )
+            with self.assertRaises(ValueError):
+                bookforge_canon.register_case(
+                    db,
+                    case_id="orphan",
+                    title="孤儿案例",
+                    owning_chapter_id="missing_ch",
+                )
+            with bookforge_canon._connect(db, read_only=True) as conn:
+                fks = conn.execute("PRAGMA foreign_key_list('cases')").fetchall()
+            self.assertTrue(fks)
+            # read_only=True on an existing WAL DB must not call PRAGMA journal_mode=WAL.
+            with patch.object(bookforge_canon, "sqlite3") as mock_sql:
+                import sqlite3 as real_sqlite3
+                real_conn = real_sqlite3.connect(str(db))
+                real_conn.row_factory = real_sqlite3.Row
+                mock_sql.connect.return_value = real_conn
+                with bookforge_canon._connect(db, read_only=True) as conn:
+                    self.assertIsNotNone(conn)
+
+    def test_compile_pdf_stages_output_and_preserves_existing_pdf_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "book.md"
+            src.write_text("# Hello\n\nBody.\n", encoding="utf-8")
+            out_pdf = root / "book.pdf"
+            original = b"%PDF-1.4 valid prior bytes"
+            out_pdf.write_bytes(original)
+            args = bookforge_pdf_export.parse_args(
+                ["--root", str(root), "--source-md", str(src), "--output-pdf", str(out_pdf), "--backend", "typst"]
+            )
+
+            def fake_fail_popen(cmd, **kwargs):
+                # Even if a broken compiler writes partial bytes to the passed target, out_pdf stays intact!
+                Path(cmd[-1]).write_bytes(b"corrupt partial")
+                class _Proc:
+                    pid = 12345
+                    returncode = 1
+                    def communicate(self, timeout=None):
+                        return "", "boom"
+                return _Proc()
+
+            with (
+                patch.object(bookforge_pdf_export, "command_exists", return_value=True),
+                patch.object(bookforge_pdf_export.subprocess, "Popen", side_effect=fake_fail_popen),
+            ):
+                res = bookforge_pdf_export.compile_pdf(args)
+            self.assertTrue(res.get("preserved_previous_pdf_on_error"))
+            self.assertEqual(out_pdf.read_bytes(), original)
+            staged_leftovers = list(root.glob(".book.pdf.stage-*"))
+            self.assertEqual(staged_leftovers, [])
 
 
 if __name__ == "__main__":

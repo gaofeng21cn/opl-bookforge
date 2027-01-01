@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS cases (
     case_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     owning_chapter_id TEXT NOT NULL,
-    keywords_json TEXT NOT NULL DEFAULT '[]'
+    keywords_json TEXT NOT NULL DEFAULT '[]',
+    FOREIGN KEY (owning_chapter_id) REFERENCES chapters(chapter_id)
 );
 """
 
@@ -53,11 +54,13 @@ def _connect(db_path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=5.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    ready = db_path.is_file() and _schema_ready(conn)
+    if not (read_only and ready):
+        conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
-    if not (read_only and _schema_ready(conn)):
+    if not (read_only and ready):
         conn.executescript(SCHEMA_SQL)
     return conn
 
@@ -98,6 +101,9 @@ def register_chapter(
     summary: str = "",
     status: str = "planned",
 ) -> dict[str, Any]:
+    budget_int = int(word_budget)
+    if budget_int <= 0:
+        raise ValueError(f"word_budget must be a positive integer, got {word_budget!r}")
     with _connect(db_path) as conn:
         conn.execute(
             """
@@ -110,7 +116,7 @@ def register_chapter(
                 summary=excluded.summary,
                 status=excluded.status
             """,
-            (chapter_id.strip(), title.strip(), core_question.strip(), int(word_budget), summary.strip(), status.strip()),
+            (chapter_id.strip(), title.strip(), core_question.strip(), budget_int, summary.strip(), status.strip()),
         )
     return {"ok": True, "chapter_id": chapter_id.strip(), "title": title.strip()}
 
@@ -123,8 +129,13 @@ def register_case(
     owning_chapter_id: str,
     keywords: list[str] | None = None,
 ) -> dict[str, Any]:
+    owner = owning_chapter_id.strip()
     kw_json = json.dumps(sorted(set(keywords or [])), ensure_ascii=False)
     with _connect(db_path) as conn:
+        # Check explicitly so legacy DBs created before the FK DDL are also protected.
+        exists = conn.execute("SELECT 1 FROM chapters WHERE chapter_id = ?", (owner,)).fetchone()
+        if exists is None:
+            raise ValueError(f"owning_chapter_id '{owner}' does not exist in chapters table")
         conn.execute(
             """
             INSERT INTO cases (case_id, title, owning_chapter_id, keywords_json)
@@ -134,9 +145,9 @@ def register_case(
                 owning_chapter_id=excluded.owning_chapter_id,
                 keywords_json=excluded.keywords_json
             """,
-            (case_id.strip(), title.strip(), owning_chapter_id.strip(), kw_json),
+            (case_id.strip(), title.strip(), owner, kw_json),
         )
-    return {"ok": True, "case_id": case_id.strip(), "owning_chapter_id": owning_chapter_id.strip()}
+    return {"ok": True, "case_id": case_id.strip(), "owning_chapter_id": owner}
 
 
 def check_chapter_consistency(db_path: Path, chapter_file: Path, *, chapter_id: str) -> dict[str, Any]:
