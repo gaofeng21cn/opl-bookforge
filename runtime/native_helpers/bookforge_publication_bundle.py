@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import difflib
 import hashlib
 import json
@@ -12,6 +13,8 @@ import re
 import subprocess
 import sys
 import shutil
+import tempfile
+import threading
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -456,21 +459,125 @@ def prepare_fontconfig(explicit: Path | None, *, build_inputs: Path) -> Path | N
         raise BundleError(str(exc)) from exc
 
 
+_LO_PROFILE_LOCK = threading.Lock()
+_LO_PROFILE_RUN_LOCK = threading.Lock()
+_LO_PROFILE_DIR: Path | None = None
+_LO_PROFILE_CLEANUP_REGISTERED = False
+
+
+def _cleanup_libreoffice_profile_dir() -> None:
+    global _LO_PROFILE_DIR
+    with _LO_PROFILE_LOCK:
+        profile = _LO_PROFILE_DIR
+        _LO_PROFILE_DIR = None
+    if profile is not None:
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def _get_libreoffice_profile_dir() -> Path:
+    """Return a reusable per-process LibreOffice user profile cleaned up at exit."""
+    global _LO_PROFILE_DIR, _LO_PROFILE_CLEANUP_REGISTERED
+    with _LO_PROFILE_LOCK:
+        if _LO_PROFILE_DIR is None or not _LO_PROFILE_DIR.is_dir():
+            _LO_PROFILE_DIR = Path(tempfile.mkdtemp(prefix="bookforge-lo-profile-"))
+            if not _LO_PROFILE_CLEANUP_REGISTERED:
+                atexit.register(_cleanup_libreoffice_profile_dir)
+                _LO_PROFILE_CLEANUP_REGISTERED = True
+        return _LO_PROFILE_DIR
+
+
+def _render_pdf_pages_in_process(
+    pdf_path: Path,
+    output_dir: Path,
+    *,
+    prefix: str,
+    dpi: int,
+) -> list[Path] | None:
+    """Rasterize PDF pages in-process via pypdfium2 or PyMuPDF when installed."""
+    scale = dpi / 72.0
+    try:
+        import pypdfium2 as pdfium  # type: ignore[import-not-found]
+    except ImportError:
+        pdfium = None
+    if pdfium is not None:
+        doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            page_count = len(doc)
+            if page_count == 0:
+                return []
+            digits = max(1, len(str(page_count)))
+            rendered: list[Path] = []
+            for index in range(page_count):
+                page = doc[index]
+                bitmap = None
+                image = None
+                try:
+                    bitmap = page.render(scale=scale)
+                    image = bitmap.to_pil()
+                    out_path = output_dir / f"{prefix}-{index + 1:0{digits}d}.png"
+                    image.save(out_path, format="PNG")
+                    rendered.append(out_path)
+                finally:
+                    if image is not None and hasattr(image, "close"):
+                        image.close()
+                    if bitmap is not None and hasattr(bitmap, "close"):
+                        bitmap.close()
+                    if hasattr(page, "close"):
+                        page.close()
+            return rendered
+        finally:
+            if hasattr(doc, "close"):
+                doc.close()
+
+    try:
+        import fitz  # type: ignore[import-not-found]
+    except ImportError:
+        fitz = None
+    if fitz is not None:
+        doc = fitz.open(str(pdf_path))
+        try:
+            page_count = len(doc)
+            if page_count == 0:
+                return []
+            digits = max(1, len(str(page_count)))
+            matrix = fitz.Matrix(scale, scale)
+            rendered = []
+            for index, page in enumerate(doc):
+                pix = page.get_pixmap(matrix=matrix)
+                out_path = output_dir / f"{prefix}-{index + 1:0{digits}d}.png"
+                pix.save(str(out_path))
+                rendered.append(out_path)
+            return rendered
+        finally:
+            doc.close()
+    return None
+
+
 def render_docx(docx: Path, *, output_dir: Path, prefix: str, cwd: Path, soffice: str,
                 fontconfig: Path | None = None) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
-    profile = output_dir / ".libreoffice-profile"
     rendered_pdf = output_dir / f"{docx.stem}.pdf"
     rendered_pdf.unlink(missing_ok=True)
     env = dict(os.environ)
     if fontconfig:
         env["FONTCONFIG_FILE"] = str(fontconfig)
-    converted = run_command([
-        soffice, "--headless", f"-env:UserInstallation={profile.as_uri()}",
-        "--convert-to", "pdf", "--outdir", str(output_dir), str(docx),
-    ], cwd=cwd, env=env)
+    with _LO_PROFILE_RUN_LOCK:
+        profile = _get_libreoffice_profile_dir()
+        converted = run_command([
+            soffice, "--headless", "--norestore", f"-env:UserInstallation={profile.as_uri()}",
+            "--convert-to", "pdf", "--outdir", str(output_dir), str(docx),
+        ], cwd=cwd, env=env)
     if not rendered_pdf.is_file():
         raise BundleError(f"LibreOffice did not create the DOCX render PDF: {converted.stdout.strip()}")
+    for old_page in output_dir.glob(f"{prefix}-*.png"):
+        old_page.unlink()
+    try:
+        in_process = _render_pdf_pages_in_process(rendered_pdf, output_dir, prefix=prefix, dpi=180)
+        if in_process is not None:
+            return in_process
+    except Exception:
+        for partial in output_dir.glob(f"{prefix}-*.png"):
+            partial.unlink()
     try:
         return fw_render_pdf_pages(
             rendered_pdf,
