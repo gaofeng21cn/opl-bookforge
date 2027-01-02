@@ -392,9 +392,23 @@ def pdf_text_readback(path: Path, *, cwd: Path) -> str:
         raise BundleError(str(exc)) from exc
 
 
-def run_command(command: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run_command(
+    command: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
     try:
-        result = subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True, check=False)
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
+        )
     except FileNotFoundError as exc:
         raise BundleError(f"required command is unavailable: {command[0]}") from exc
     if result.returncode != 0:
@@ -461,29 +475,63 @@ def prepare_fontconfig(explicit: Path | None, *, build_inputs: Path) -> Path | N
 
 _LO_PROFILE_LOCK = threading.Lock()
 _LO_PROFILE_RUN_LOCK = threading.Lock()
+_LO_PROFILE_DIRS: dict[str, Path] = {}
 _LO_PROFILE_DIR: Path | None = None
 _LO_PROFILE_CLEANUP_REGISTERED = False
+_DEFAULT_SOFFICE_TIMEOUT_SEC = 120.0
 
 
-def _cleanup_libreoffice_profile_dir() -> None:
+def _resolve_soffice_timeout_sec() -> float:
+    raw = os.environ.get("BOOKFORGE_SOFFICE_TIMEOUT_SEC", "").strip()
+    if not raw:
+        return _DEFAULT_SOFFICE_TIMEOUT_SEC
+    try:
+        parsed = float(raw)
+        return parsed if parsed > 0 else _DEFAULT_SOFFICE_TIMEOUT_SEC
+    except ValueError:
+        return _DEFAULT_SOFFICE_TIMEOUT_SEC
+
+
+def _libreoffice_profile_key(fontconfig_file: Path | str | None = None) -> str:
+    raw = str(fontconfig_file).strip() if fontconfig_file else os.environ.get("FONTCONFIG_FILE", "").strip()
+    if not raw:
+        return "default"
+    resolved = str(Path(raw).expanduser().resolve(strict=False))
+    return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:16]
+
+
+def _cleanup_libreoffice_profile_dir(profile_key: str | None = None) -> None:
     global _LO_PROFILE_DIR
+    profiles: list[Path] = []
     with _LO_PROFILE_LOCK:
-        profile = _LO_PROFILE_DIR
-        _LO_PROFILE_DIR = None
-    if profile is not None:
+        if profile_key is None:
+            profiles = list(_LO_PROFILE_DIRS.values())
+            _LO_PROFILE_DIRS.clear()
+            _LO_PROFILE_DIR = None
+        else:
+            removed = _LO_PROFILE_DIRS.pop(profile_key, None)
+            if removed is not None:
+                profiles.append(removed)
+                if _LO_PROFILE_DIR == removed:
+                    _LO_PROFILE_DIR = next(reversed(_LO_PROFILE_DIRS.values()), None)
+    for profile in profiles:
         shutil.rmtree(profile, ignore_errors=True)
 
 
-def _get_libreoffice_profile_dir() -> Path:
-    """Return a reusable per-process LibreOffice user profile cleaned up at exit."""
+def _get_libreoffice_profile_dir(fontconfig_file: Path | str | None = None) -> Path:
+    """Return a reusable per-process LibreOffice user profile keyed by FONTCONFIG_FILE."""
     global _LO_PROFILE_DIR, _LO_PROFILE_CLEANUP_REGISTERED
+    key = _libreoffice_profile_key(fontconfig_file)
     with _LO_PROFILE_LOCK:
-        if _LO_PROFILE_DIR is None or not _LO_PROFILE_DIR.is_dir():
-            _LO_PROFILE_DIR = Path(tempfile.mkdtemp(prefix="bookforge-lo-profile-"))
+        profile = _LO_PROFILE_DIRS.get(key)
+        if profile is None or not profile.is_dir():
+            profile = Path(tempfile.mkdtemp(prefix=f"bookforge-lo-profile-{key}-"))
+            _LO_PROFILE_DIRS[key] = profile
             if not _LO_PROFILE_CLEANUP_REGISTERED:
                 atexit.register(_cleanup_libreoffice_profile_dir)
                 _LO_PROFILE_CLEANUP_REGISTERED = True
-        return _LO_PROFILE_DIR
+        _LO_PROFILE_DIR = profile
+        return profile
 
 
 def _render_pdf_pages_in_process(
@@ -561,12 +609,19 @@ def render_docx(docx: Path, *, output_dir: Path, prefix: str, cwd: Path, soffice
     env = dict(os.environ)
     if fontconfig:
         env["FONTCONFIG_FILE"] = str(fontconfig)
+    fc_value: Path | str | None = fontconfig if fontconfig else env.get("FONTCONFIG_FILE")
+    timeout_sec = _resolve_soffice_timeout_sec()
     with _LO_PROFILE_RUN_LOCK:
-        profile = _get_libreoffice_profile_dir()
-        converted = run_command([
-            soffice, "--headless", "--norestore", f"-env:UserInstallation={profile.as_uri()}",
-            "--convert-to", "pdf", "--outdir", str(output_dir), str(docx),
-        ], cwd=cwd, env=env)
+        profile_key = _libreoffice_profile_key(fc_value)
+        profile = _get_libreoffice_profile_dir(fc_value)
+        try:
+            converted = run_command([
+                soffice, "--headless", "--norestore", f"-env:UserInstallation={profile.as_uri()}",
+                "--convert-to", "pdf", "--outdir", str(output_dir), str(docx),
+            ], cwd=cwd, env=env, timeout=timeout_sec)
+        except subprocess.TimeoutExpired as exc:
+            _cleanup_libreoffice_profile_dir(profile_key)
+            raise BundleError(f"LibreOffice timed out after {timeout_sec:g}s rendering DOCX") from exc
     if not rendered_pdf.is_file():
         raise BundleError(f"LibreOffice did not create the DOCX render PDF: {converted.stdout.strip()}")
     for old_page in output_dir.glob(f"{prefix}-*.png"):

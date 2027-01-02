@@ -262,7 +262,7 @@ def test_render_docx_reuses_profile_and_rasterizers() -> None:
         docx = root / "sample.docx"
         docx.write_bytes(b"docx")
 
-        def fake_run(cmd: list[str], *, cwd: Path, env: dict[str, str] | None = None):
+        def fake_run(cmd: list[str], *, cwd: Path, env: dict[str, str] | None = None, timeout: float | None = None, **kwargs: object):
             commands.append(cmd)
             out_dir = Path(cmd[cmd.index("--outdir") + 1])
             (out_dir / "sample.pdf").write_bytes(b"%PDF-1.4")
@@ -358,6 +358,93 @@ def test_render_docx_reuses_profile_and_rasterizers() -> None:
             bundle._cleanup_libreoffice_profile_dir()
 
 
+def test_render_docx_fontconfig_keying_and_timeout_rebuild() -> None:
+    import os
+    from unittest import mock
+
+    sys.path.insert(0, str(REPO / "runtime/native_helpers"))
+    import bookforge_publication_bundle as bundle
+
+    bundle._cleanup_libreoffice_profile_dir()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        docx = root / "sample.docx"
+        docx.write_bytes(b"docx")
+        fc_a = root / "fc-a.conf"
+        fc_b = root / "fc-b.conf"
+        fc_a.write_text("<fontconfig/>", encoding="utf-8")
+        fc_b.write_text("<fontconfig/>", encoding="utf-8")
+
+        prof_a1 = bundle._get_libreoffice_profile_dir(fc_a)
+        assert bundle._LO_PROFILE_DIR == prof_a1
+        prof_a2 = bundle._get_libreoffice_profile_dir(fc_a)
+        assert prof_a1 == prof_a2
+        prof_b = bundle._get_libreoffice_profile_dir(fc_b)
+        assert prof_a1 != prof_b
+        assert bundle._LO_PROFILE_DIR == prof_b
+        assert prof_a1.is_dir() and prof_b.is_dir()
+        bundle._cleanup_libreoffice_profile_dir()
+        assert not prof_a1.exists() and not prof_b.exists()
+        assert bundle._LO_PROFILE_DIR is None
+
+        # Verify run_command propagates subprocess.TimeoutExpired without swallowing it.
+        try:
+            bundle.run_command(
+                [sys.executable, "-c", "import time; time.sleep(5)"],
+                cwd=root,
+                timeout=0.05,
+            )
+            raise AssertionError("run_command should propagate TimeoutExpired")
+        except subprocess.TimeoutExpired:
+            pass
+
+        seen_profiles: list[Path | None] = []
+        seen_timeouts: list[float | None] = []
+        attempt = {"count": 0}
+        orig_run = bundle.run_command
+        orig_fw = bundle.fw_render_pdf_pages
+
+        def timeout_then_succeed(cmd: list[str], *, cwd: Path, env: dict[str, str] | None = None, timeout: float | None = None):
+            seen_timeouts.append(timeout)
+            seen_profiles.append(bundle._LO_PROFILE_DIR)
+            attempt["count"] += 1
+            if attempt["count"] == 1:
+                raise subprocess.TimeoutExpired(cmd, timeout or 1.0)
+            out_dir = Path(cmd[cmd.index("--outdir") + 1])
+            (out_dir / "sample.pdf").write_bytes(b"%PDF-1.4")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def fake_pdftoppm(pdf_path: Path, output_dir: Path, *, prefix: str, dpi: int, cwd: Path, clean_existing: bool):
+            out = output_dir / f"{prefix}-1.png"
+            out.write_bytes(b"png")
+            return [out]
+
+        bundle.run_command = timeout_then_succeed
+        bundle.fw_render_pdf_pages = fake_pdftoppm
+        try:
+            with (
+                mock.patch.dict(os.environ, {"BOOKFORGE_SOFFICE_TIMEOUT_SEC": "19"}, clear=False),
+                mock.patch.dict(sys.modules, {"pypdfium2": None, "fitz": None}),
+            ):
+                try:
+                    bundle.render_docx(docx, output_dir=root / "out1", prefix="docx-page", cwd=root, soffice="soffice", fontconfig=fc_a)
+                    raise AssertionError("render_docx should raise BundleError on TimeoutExpired")
+                except bundle.BundleError as exc:
+                    assert "timed out after 19s" in str(exc)
+                timed_out_profile = seen_profiles[0]
+                assert timed_out_profile is not None and not timed_out_profile.exists()
+
+                pages = bundle.render_docx(docx, output_dir=root / "out2", prefix="docx-page", cwd=root, soffice="soffice", fontconfig=fc_a)
+                assert len(pages) == 1
+                rebuilt_profile = seen_profiles[1]
+                assert rebuilt_profile is not None and rebuilt_profile != timed_out_profile and rebuilt_profile.is_dir()
+                assert seen_timeouts == [19.0, 19.0]
+        finally:
+            bundle.run_command = orig_run
+            bundle.fw_render_pdf_pages = orig_fw
+            bundle._cleanup_libreoffice_profile_dir()
+
+
 if __name__ == "__main__":
     test_publication_bundle_contract()
     test_extraction_integrity()
@@ -366,4 +453,5 @@ if __name__ == "__main__":
     test_default_resources_and_chinese_byline()
     test_docx_notes_follow_source_anchors()
     test_render_docx_reuses_profile_and_rasterizers()
+    test_render_docx_fontconfig_keying_and_timeout_rebuild()
     print('{"status":"passed","test":"publication_bundle_contract"}')
