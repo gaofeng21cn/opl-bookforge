@@ -248,6 +248,116 @@ def test_docx_notes_follow_source_anchors() -> None:
         assert note_integrity(ast["blocks"], endnotes)["text_parity"]
 
 
+def test_render_docx_reuses_profile_and_rasterizers() -> None:
+    import types
+    from unittest import mock
+
+    sys.path.insert(0, str(REPO / "runtime/native_helpers"))
+    import bookforge_publication_bundle as bundle
+
+    bundle._cleanup_libreoffice_profile_dir()
+    commands: list[list[str]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        docx = root / "sample.docx"
+        docx.write_bytes(b"docx")
+
+        def fake_run(cmd: list[str], *, cwd: Path, env: dict[str, str] | None = None):
+            commands.append(cmd)
+            out_dir = Path(cmd[cmd.index("--outdir") + 1])
+            (out_dir / "sample.pdf").write_bytes(b"%PDF-1.4")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def fake_pdftoppm(pdf_path: Path, output_dir: Path, *, prefix: str, dpi: int, cwd: Path, clean_existing: bool):
+            out = output_dir / f"{prefix}-1.png"
+            out.write_bytes(b"png")
+            return [out]
+
+        orig_run = bundle.run_command
+        orig_fw = bundle.fw_render_pdf_pages
+        bundle.run_command = fake_run
+        bundle.fw_render_pdf_pages = fake_pdftoppm
+        try:
+            with mock.patch.dict(sys.modules, {"pypdfium2": None, "fitz": None}):
+                pages_a = bundle.render_docx(docx, output_dir=root / "a", prefix="docx-page", cwd=root, soffice="soffice")
+                pages_b = bundle.render_docx(docx, output_dir=root / "b", prefix="docx-page", cwd=root, soffice="soffice")
+            assert len(pages_a) == 1 and len(pages_b) == 1
+            profiles = [[arg for arg in cmd if arg.startswith("-env:UserInstallation=")][0] for cmd in commands]
+            assert profiles[0] == profiles[1]
+            assert "--norestore" in commands[0]
+            assert not (root / "a/.libreoffice-profile").exists()
+            profile_path = bundle._LO_PROFILE_DIR
+            assert profile_path is not None and profile_path.is_dir()
+
+            # Prefer in-process pypdfium2 when available.
+            class FakeImage:
+                def save(self, path: Path, format: str = "PNG") -> None:
+                    path.write_bytes(b"pdfium-png")
+                def close(self) -> None:
+                    pass
+
+            class FakeBitmap:
+                def to_pil(self) -> FakeImage:
+                    return FakeImage()
+                def close(self) -> None:
+                    pass
+
+            class FakePage:
+                def render(self, scale: float) -> FakeBitmap:
+                    assert abs(scale - 180 / 72.0) < 1e-6
+                    return FakeBitmap()
+                def close(self) -> None:
+                    pass
+
+            class FakeDoc:
+                def __init__(self, _path: str) -> None:
+                    pass
+                def __len__(self) -> int:
+                    return 2
+                def __getitem__(self, _idx: int) -> FakePage:
+                    return FakePage()
+                def close(self) -> None:
+                    pass
+
+            fake_pdfium = types.SimpleNamespace(PdfDocument=FakeDoc)
+            bundle.fw_render_pdf_pages = lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("pdftoppm should not run"))
+            with mock.patch.dict(sys.modules, {"pypdfium2": fake_pdfium, "fitz": None}):
+                pages_c = bundle.render_docx(docx, output_dir=root / "c", prefix="docx-page", cwd=root, soffice="soffice")
+            assert [p.name for p in pages_c] == ["docx-page-1.png", "docx-page-2.png"]
+            assert all(p.read_bytes() == b"pdfium-png" for p in pages_c)
+
+            # Fallback to fitz when pypdfium2 is unavailable.
+            class FakePix:
+                def save(self, path: str) -> None:
+                    Path(path).write_bytes(b"fitz-png")
+
+            class FakeFitzPage:
+                def get_pixmap(self, matrix: object) -> FakePix:
+                    return FakePix()
+
+            class FakeFitzDoc:
+                def __len__(self) -> int:
+                    return 1
+                def __iter__(self):
+                    return iter([FakeFitzPage()])
+                def close(self) -> None:
+                    pass
+
+            fake_fitz = types.SimpleNamespace(Matrix=lambda x, y: (x, y), open=lambda _p: FakeFitzDoc())
+            with mock.patch.dict(sys.modules, {"pypdfium2": None, "fitz": fake_fitz}):
+                pages_d = bundle.render_docx(docx, output_dir=root / "d", prefix="docx-page", cwd=root, soffice="soffice")
+            assert [p.name for p in pages_d] == ["docx-page-1.png"]
+            assert pages_d[0].read_bytes() == b"fitz-png"
+
+            # Cleanup removes the shared profile directory.
+            bundle._cleanup_libreoffice_profile_dir()
+            assert not profile_path.exists()
+        finally:
+            bundle.run_command = orig_run
+            bundle.fw_render_pdf_pages = orig_fw
+            bundle._cleanup_libreoffice_profile_dir()
+
+
 if __name__ == "__main__":
     test_publication_bundle_contract()
     test_extraction_integrity()
@@ -255,4 +365,5 @@ if __name__ == "__main__":
     test_docx_table_rows_keep_content_and_headers()
     test_default_resources_and_chinese_byline()
     test_docx_notes_follow_source_anchors()
+    test_render_docx_reuses_profile_and_rasterizers()
     print('{"status":"passed","test":"publication_bundle_contract"}')
